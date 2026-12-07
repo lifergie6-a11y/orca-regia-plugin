@@ -473,13 +473,13 @@ const IRRAGGIUNGIBILE = /unreachable|unavailable|not reachable|time[d ]?[ -]?out
 async function aGruppi(passi: (() => Promise<void>)[], n: number): Promise<void> {
   for (let i = 0; i < passi.length; i += n) await Promise.all(passi.slice(i, i + n).map((p) => p()))
 }
-/** Quanti comandi insieme verso i server: 1 (seriale), così la CLI di Orca non lancia processi concorrenti. */
-export const INSIEME_COI_SERVER = 1
+/** Quanti comandi insieme verso i server: ognuno passa per la rete e costa più di un secondo, sei insieme poco più di due. */
+export const INSIEME_COI_SERVER = 6
 /** I server che `bot list` non è riuscito a leggere in tempo (`unreachable`): ne lascia fuori i bot, e li nomina. */
 const lasciatiFuori = (risposta: any): string[] => (Array.isArray(risposta?.unreachable) ? risposta.unreachable.map((u: any) => String(u?.name ?? '')).filter(Boolean) : [])
 
-/** Intervallo minimo tra due letture periodiche di uno stesso server abbinato (es. via SSH). «refresh» lo legge comunque. */
-export const INTERVALLO_SERVER_MS = 30_000
+/** Intervallo minimo tra due letture periodiche di uno stesso server abbinato: 0 (nessun rinvio quando il pannello è visibile). */
+export const INTERVALLO_SERVER_MS = 0
 /** Per quanto un server che non ha risposto non viene richiesto: ogni giro costerebbe la scadenza intera. */
 export const RIPROVA_SERVER_MS = 60_000
 /** Quanti server abbinati si leggono, al massimo. */
@@ -682,6 +682,7 @@ export async function leggiCliAGiri(dip: Dipendenze, percorsoOrca: string, mem: 
   const saltati = new Set(
     [...letti].filter(
       (via) =>
+        INTERVALLO_SERVER_MS > 0 &&
         !opzioni.tutto &&
         !muto(via) &&
         !assenti.includes(via) &&
@@ -696,7 +697,7 @@ export async function leggiCliAGiri(dip: Dipendenze, percorsoOrca: string, mem: 
   const prioritario = opzioni.prioritario && ids.includes(opzioni.prioritario) ? opzioni.prioritario : ''
   // Quando la coda è di tutti i bot (`tuttiGliItem`), gli item di ognuno sono la coda: si leggono a ogni giro.
   const inCoda = (id: string): boolean => (opzioni.tuttiGliItem ? true : id === prioritario)
-  // Un passo sa a quale posto parla: quelli locali e quelli verso i server girano in serie, mai in parallelo tra loro.
+  // Un passo sa a quale posto parla: quelli per questo computer vanno in fila, quelli per i server a gruppi.
   type Passo = { posto: string; fai: () => Promise<void> }
   // I bot di cui in questo giro si sono letti davvero gli item.
   const conItem: string[] = []
@@ -725,8 +726,7 @@ export async function leggiCliAGiri(dip: Dipendenze, percorsoOrca: string, mem: 
   const schede: Passo[] = scelta ? [...letti].filter((l) => attivi.has(l)).map((l) => passo(l, 'schede')) : [{ posto: QUI, fai: async () => void (qui = await diPosto(QUI, 'schede')) }]
   const passi = [...subito, ...aTurno, ...schede, ...luoghiAttivi.map((l) => passo(l, 'posta')), ...luoghiAttivi.map((l) => passo(l, 'operai'))]
   const per = (remoti: boolean) => passi.filter((p) => Boolean(p.posto) === remoti).map((p) => p.fai)
-  await aGruppi(per(false), 1)
-  await aGruppi(per(true), INSIEME_COI_SERVER)
+  await Promise.all([aGruppi(per(false), 1), aGruppi(per(true), INSIEME_COI_SERVER)])
   if (!scelta) noti = serverNoti(bots, qui, mem.noti)
   // Un server che ha risposto a tutto quello che gli è stato chiesto in questo giro non è più muto.
   for (const via of risposto) {

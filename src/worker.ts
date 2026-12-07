@@ -28,7 +28,7 @@ const PRIMO_GIRO_MS = 1500
  * (item, lavori e chat degli altri bot, automazioni) va a rotazione, e l'impostazione «refreshSeconds»
  * dice in quanto tempo la rotazione fa il giro completo.
  */
-export const GIRO_CLI_MS = 15_000
+export const GIRO_CLI_MS = 4_000
 /**
  * Senza un pannello visibile il worker va a riposo: di default la CLI non viene più letta (0 = spento),
  * e gli eventi di Orca non fanno partire giri. L'impostazione «backgroundRefreshSeconds» può riattivare

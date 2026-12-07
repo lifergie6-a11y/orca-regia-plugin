@@ -877,7 +877,7 @@ test('worker: with no visible panel and default settings, zero CLI polls run eve
   await new Promise((r) => setTimeout(r, 40))
   // Startup with no visible panel and backgroundRefreshSeconds=0: zero CLI calls, zero timers.
   assert.equal(GIRO_A_RIPOSO_MS, 0)
-  assert.equal(GIRO_CLI_MS, 15_000)
+  assert.equal(GIRO_CLI_MS, 4_000)
   assert.equal(f.lanci.length, 0)
   assert.equal(f.timer.filter((t) => !t.annullato).length, 0)
   // 60+ seconds pass and Orca events fire: still 0 CLI calls and 0 timers.
@@ -1212,12 +1212,12 @@ test('a silent paired server is said, this computer still shows, and it is not a
   const prima = await giro({ tutto: true })
   assert.deepEqual(prima.server!.map((s) => [s.via, s.ok, s.intero]), [['hub', true, true]])
   const quanti = alServer(f).length
-  // It stops answering: once the remote throttle interval passes, one command finds it silent and the rest of the round does not try.
+  // It stops answering: one group of commands finds it silent, the rest of the round does not try.
   f.stato.muto = true
-  ora += INTERVALLO_SERVER_MS
+  ora += 4000
   const muta = await giro()
   const persi = alServer(f).length - quanti
-  assert.equal(persi, 1, String(persi))
+  assert.ok(persi >= 1 && persi <= INSIEME_COI_SERVER, String(persi))
   assert.deepEqual(muta.server!.map((s) => [s.ok, s.intero]), [[false, false]])
   // What it had stays as it was last read, and this computer's own workspace is there.
   assert.equal(muta.schede.length, prima.schede.length)
@@ -1237,61 +1237,108 @@ test('a silent paired server is said, this computer still shows, and it is not a
   ora += 4000
   await giro()
   assert.equal(alServer(f).length, poi)
-  // Refresh asks it anyway; it is back, and once the remote interval passes it is read again.
+  // Refresh asks it anyway; it is back, and it is read at every round again.
   f.stato.muto = false
   ora += 4000
   const tornata = await giro({ tutto: true })
   assert.deepEqual(tornata.server!.map((s) => [s.ok, s.intero]), [[true, true]])
-  ora += INTERVALLO_SERVER_MS
+  ora += 4000
   await giro()
   assert.ok(alServer(f).length > poi + 5)
 })
 
-test('CLI commands run strictly serially (local and paired server never overlap), and paired servers obey the 30s throttle', async () => {
-  assert.equal(INSIEME_COI_SERVER, 1)
-  assert.equal(INTERVALLO_SERVER_MS, 30_000)
+test('local CLI runs serially while paired server commands run up to 6 in parallel with no skip on visible rounds', async () => {
+  assert.equal(INSIEME_COI_SERVER, 6)
+  assert.equal(INTERVALLO_SERVER_MS, 0)
+  assert.equal(GIRO_CLI_MS, 4_000)
   const f = dueComputer()
   let ora = NOW
   f.dip.adesso = () => ora
-  let inVolo = 0
-  let maxInVolo = 0
+  let localiInVolo = 0
+  let maxLocali = 0
+  let remotiInVolo = 0
+  let maxRemoti = 0
   const lancia = f.dip.lancia
   f.dip.lancia = async (eseguibile, argomenti, scadenza) => {
-    inVolo++
-    if (inVolo > maxInVolo) maxInVolo = inVolo
-    await new Promise((r) => setTimeout(r, 2))
+    const remoto = argomenti.includes('--environment')
+    if (remoto) {
+      remotiInVolo++
+      if (remotiInVolo > maxRemoti) maxRemoti = remotiInVolo
+    } else {
+      localiInVolo++
+      if (localiInVolo > maxLocali) maxLocali = localiInVolo
+    }
+    await new Promise((r) => setTimeout(r, 5))
     try {
       return await lancia(eseguibile, argomenti, scadenza)
     } finally {
-      inVolo--
+      if (remoto) remotiInVolo--
+      else localiInVolo--
     }
   }
   const mem = memoriaCli()
   const giro = (opzioni: Record<string, unknown> = {}) => leggiCliAGiri(f.dip, '', mem, { tuttiGliItem: true, quanti: 99, server: 'hub', ...opzioni })
-  // Full round reads both local and paired server strictly one subprocess at a time.
+  // Full round: local CLI commands stay serial (1 at a time), paired server commands fan out up to 6 concurrently.
   const uno = await giro({ tutto: true })
-  assert.equal(maxInVolo, 1)
+  assert.equal(maxLocali, 1)
+  assert.ok(maxRemoti > 1 && maxRemoti <= INSIEME_COI_SERVER, String(maxRemoti))
   assert.deepEqual(uno.server!.map((s) => [s.via, s.ok]), [['hub', true]])
   const dopoUno = alServer(f).length
   assert.ok(dopoUno > 0)
-  // 15s later (< 30s): local CLI reads, paired server is skipped (0 SSH calls), cached server data & ok stay intact.
-  ora += GIRO_CLI_MS
+  // 1s later (simulating quick wake-up) and 4s later (regular visible poll): paired server is never skipped.
+  ora += 1000
   const due = await giro()
-  assert.equal(maxInVolo, 1)
-  assert.equal(alServer(f).length, dopoUno)
+  assert.equal(maxLocali, 1)
+  assert.ok(alServer(f).length > dopoUno)
   assert.deepEqual(due.server!.map((s) => [s.via, s.ok]), [['hub', true]])
   assert.ok(due.perBot[QUILL]?.item)
-  // Another 15s later (total 30s >= INTERVALLO_SERVER_MS): paired server is polled again, still serially.
+  const dopoDue = alServer(f).length
   ora += GIRO_CLI_MS
   await giro()
-  assert.equal(maxInVolo, 1)
-  assert.ok(alServer(f).length > dopoUno)
-  // Manual refresh (`tutto: true`) bypasses the 30s throttle immediately.
-  const primaRefresh = alServer(f).length
+  assert.equal(maxLocali, 1)
+  assert.ok(alServer(f).length > dopoDue)
+})
+
+test('worker with paired server: zero polling while hidden, immediate local+remote refresh on show, then 4s polling', async () => {
+  const f = dueComputer()
+  let ora = NOW
+  f.dip.adesso = () => ora
+  const { worker } = await monta(f, {}, letti('hub'))
+  await new Promise((r) => setTimeout(r, 40))
+  const aTempo = async () => {
+    const attivoTimer = f.timer.filter((t) => !t.annullato).at(-1)
+    assert.ok(attivoTimer, 'expected an active timer')
+    attivoTimer.annullato = true
+    attivoTimer.fn()
+    await new Promise((r) => setTimeout(r, 40))
+  }
+  // Hidden by default with backgroundRefreshSeconds=0: zero local or remote CLI calls.
+  assert.equal(f.lanci.length, 0)
+  assert.equal(alServer(f).length, 0)
+  // Panel opens visibly: initial round polls both local and paired server, then schedules 4s polling.
+  assert.deepEqual(await worker.request('regia.visibile', { visibile: true }), { visibile: true })
+  assert.ok(await worker.request('regia.quadro'))
+  const localiDopoApri = f.lanci.length
+  const remotiDopoApri = alServer(f).length
+  assert.ok(localiDopoApri > 0 && remotiDopoApri > 0)
+  assert.equal(f.timer.filter((t) => !t.annullato).at(-1)!.ms, 4_000)
+  // Panel hides: timers cancelled, zero local or remote CLI calls even after Orca events.
   ora += 1000
-  await giro({ tutto: true })
-  assert.equal(maxInVolo, 1)
-  assert.ok(alServer(f).length > primaRefresh)
+  assert.deepEqual(await worker.request('regia.visibile', { visibile: false }), { visibile: false })
+  assert.equal(f.timer.filter((t) => !t.annullato).length, 0)
+  ora += 1000
+  await worker.emit('agent.status.changed', { workspaceId: null, paneKey: 'p1', state: 'working', receivedAt: ora })
+  await new Promise((r) => setTimeout(r, 40))
+  assert.equal(f.lanci.length, localiDopoApri)
+  assert.equal(alServer(f).length, remotiDopoApri)
+  // Panel switches back to visible only 2s later: wakes up immediately and refreshes BOTH local and remote server (not skipped).
+  assert.deepEqual(await worker.request('regia.visibile', { visibile: true }), { visibile: true })
+  const sveglia = f.timer.filter((t) => !t.annullato).at(-1)!
+  assert.ok(sveglia && sveglia.ms < GIRO_CLI_MS, String(sveglia?.ms))
+  await aTempo()
+  assert.ok(f.lanci.length > localiDopoApri)
+  assert.ok(alServer(f).length > remotiDopoApri, 'remote server must not be skipped on wake-up')
+  assert.equal(f.timer.filter((t) => !t.annullato).at(-1)!.ms, 4_000)
 })
 
 test('worker, a paired server that does not answer is named in the header', async () => {
@@ -1506,10 +1553,10 @@ test('a server that stops answering keeps its bots and their queue on screen, ma
   assert.equal(host.callsOf('notifications.show').length, 0)
   // A server that Orca still lists but whose commands hang is left alone for its minute, as before.
   f.stato.muto = true
-  ora += INTERVALLO_SERVER_MS
+  ora += 5000
   await giroATempo(f, worker)
   const persi = alServer(f).length
-  ora += INTERVALLO_SERVER_MS
+  ora += 5000
   assert.ok(viste(await giroATempo(f, worker)).includes('not updated'))
   assert.equal(alServer(f).length, persi)
 })
