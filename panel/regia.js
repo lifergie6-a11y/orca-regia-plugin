@@ -41,6 +41,9 @@ function animazioni(q = quadro) {
 }
 
 let quadro = null
+let dalWorker = false
+let seqCarica = 0
+let seqApplicata = 0
 let vista = 'panoramica'
 // `aperte`: le voci della coda con la domanda aperta (per uid), così un ridisegno non le richiude.
 // Della coda: `filtro` («oggi», «decidere», «corso»), `progetto` (una corsia sola; undefined: tutte) e
@@ -52,6 +55,61 @@ let vista = 'panoramica'
 // o la voce esce dalla coda.
 const scelte = { lista: false, scelto: '', tipo: '', tutti: false, stato: '', fornitore: '', aperte: [], filtro: '', progetto: undefined, chiuse: [], prova: '', esiti: {} }
 const CHIAVE_CHIUSE = 'coda.corsieChiuse'
+const CHIAVE_CACHE = 'quadro.cache'
+const CHIAVE_CACHE_LOCALE = 'regia.quadro.cache'
+
+function quadroValido(x) {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return false
+  const f = x.fonti
+  const c = x.coda
+  return (
+    typeof x.quando === 'number' &&
+    Number.isFinite(x.quando) &&
+    Boolean(f && typeof f === 'object' && !Array.isArray(f)) &&
+    Boolean(f.cli && typeof f.cli === 'object' && !Array.isArray(f.cli) && typeof f.cli.ok === 'boolean') &&
+    Boolean(f.motore && typeof f.motore === 'object' && !Array.isArray(f.motore) && typeof f.motore.ok === 'boolean' && typeof f.motore.spento === 'boolean') &&
+    Boolean(x.conteggi && typeof x.conteggi === 'object' && !Array.isArray(x.conteggi)) &&
+    Boolean(c && typeof c === 'object' && !Array.isArray(c) && Array.isArray(c.voci) && Array.isArray(c.decidi) && Array.isArray(c.progetti)) &&
+    Array.isArray(x.bot) &&
+    Array.isArray(x.botInArrivo) &&
+    Array.isArray(x.attese) &&
+    Array.isArray(x.automazioni) &&
+    Array.isArray(x.messaggi) &&
+    Array.isArray(x.schede) &&
+    Array.isArray(x.progetti) &&
+    Array.isArray(x.incroci) &&
+    Array.isArray(x.zone)
+  )
+}
+
+function leggiCacheLocale() {
+  try {
+    const raw = globalThis.localStorage?.getItem(CHIAVE_CACHE_LOCALE)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    return quadroValido(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function salvaCacheLocale(q) {
+  if (!quadroValido(q) || !q.fonti.cli.ok || q.fonti.cli.errore) return
+  try {
+    globalThis.localStorage?.setItem(CHIAVE_CACHE_LOCALE, JSON.stringify(q))
+  } catch {
+    // Sandbox senza localStorage o quota piena: si ignora senza bloccare il pannello.
+  }
+}
+
+function applicaCache(cached) {
+  if (dalWorker || !quadroValido(cached)) return false
+  if (quadro && cached.quando <= quadro.quando) return false
+  quadro = cached
+  animazioni(quadro)
+  disegna()
+  return true
+}
 // L'elenco aperto sotto il tabellone: `fisso` l'ha aperto un clic (o un tocco), `sopra` il passaggio del mouse.
 const tab = { fisso: '', sopra: '' }
 const chiudiTab = () => { tab.fisso = ''; tab.sopra = '' }
@@ -116,9 +174,13 @@ function vesti(el) {
 async function chiedi(id, impronta) {
   if (chieste.get(id) === impronta) return
   chieste.set(id, impronta)
+  const eraLive = dalWorker
   try {
     const r = await api.plugin.request('regia.foto', { bot: id })
-    if (!r || typeof r.url !== 'string' || !IMMAGINE.test(r.url)) return
+    if (!r || typeof r.url !== 'string' || !IMMAGINE.test(r.url)) {
+      if (!eraLive) chieste.delete(id)
+      return
+    }
     sue.set(id, { impronta: String(r.impronta), url: r.url })
     vesti(document)
   } catch {
@@ -278,9 +340,15 @@ function posa() {
 }
 
 async function carica(nome = 'regia.quadro') {
+  const turno = ++seqCarica
   try {
-    const prima = quadro
-    quadro = await api.plugin.request(nome)
+    const nuovo = await api.plugin.request(nome)
+    if (turno < seqApplicata) return
+    seqApplicata = turno
+    const prima = dalWorker ? quadro : null
+    dalWorker = true
+    quadro = nuovo
+    salvaCacheLocale(quadro)
     animazioni(quadro)
     muovi(prima, quadro)
     scelte.esiti = esitiVivi(scelte.esiti, quadro)
@@ -710,12 +778,33 @@ window.addEventListener('pagehide', () => {
   void inviaVisibilita(false)
 })
 
+// Primo fotogramma istantaneo dalla cache (SWR): prima localStorage sincrono, poi storage del plugin come ripiego.
+applicaCache(leggiCacheLocale())
+if (api.storage?.get) {
+  try {
+    void Promise.resolve(api.storage.get(CHIAVE_CACHE))
+      .then((salvato) => { applicaCache(salvato) })
+      .catch(() => {})
+  } catch {
+    // Lo storage non risponde: si attende il quadro dal worker.
+  }
+}
+
 // Le corsie richiuse l'ultima volta.
-try {
-  const salvate = await api.storage?.get(CHIAVE_CHIUSE)
-  if (Array.isArray(salvate)) scelte.chiuse = salvate.filter((p) => typeof p === 'string').slice(0, 60)
-} catch {
-  // Lo storage non risponde: le corsie partono tutte aperte.
+if (api.storage?.get) {
+  try {
+    void Promise.resolve(api.storage.get(CHIAVE_CHIUSE))
+      .then((salvate) => {
+        if (!Array.isArray(salvate)) return
+        scelte.chiuse = salvate.filter((p) => typeof p === 'string').slice(0, 60)
+        if (quadro) disegna()
+      })
+      .catch(() => {
+        // Lo storage non risponde: le corsie partono tutte aperte.
+      })
+  } catch {
+    // Lo storage non risponde: le corsie partono tutte aperte.
+  }
 }
 
 // Il pannello si apre sempre sulla Panoramica: il diagramma dei flussi è la prima cosa che si vede.

@@ -9,7 +9,7 @@
 //
 // I server Orca abbinati si leggono solo se nel menu «Paired servers» del pannello se ne sceglie uno, o tutti. Quello
 // che riguarda un bot di un server (la domanda riletta, la scelta mandata, la scheda aperta) va a quel server, o niente.
-import type { OrcaWorkerApi } from 'orca/worker'
+import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
 import { CASE_BOT, comandiARotazione, dipendenzeVere, eseguibileBuono, espandi, FILE_DI_CASA, ID_BOT, leggiCliAGiri, leggiFoto, leggiFotoDeiServer, leggiItem, leggiMotore, leggiRegistro, leggiSandbox, leggiSchedeDi, mandaScelta, memoriaCli, memoriaDeposito, SANDBOX, FORSE, type Dipendenze, type Presa } from './fonti'
 import { attesaNuove, botScelteDa, chatDiGruppo, chiaveScelta, DI_CHI_CHIEDE, componi, corto, destinoScelte, fotoDi, messaggioScelta, NOME_SERVER, normaCli, normaDomanda, normaMotore, normaSandbox, orchestratoreTra, proveFinite, quesitiDi, richiestaScelta, schedaPer, schedeApribili, cartellaDi, scelteVive, serverLetto, serverSceltoDa, testoAvviso, voceBarra, type FotoBot, type ParteCli } from './norma'
 import { EDIZIONE } from './edizione'
@@ -55,6 +55,37 @@ const CHIAVE_BOT = 'scelte.bot'
  * un'impostazione del manifest, per lo stesso motivo del menu «Send choices to».
  */
 const CHIAVE_SERVER = 'server.scelto'
+/** Ultimo quadro buono salvato nello storage del plugin (`storage:own`): riapertura immediata (SWR) a worker freddo. */
+export const CHIAVE_CACHE = 'quadro.cache'
+
+function quadroValido(x: unknown): x is Quadro {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return false
+  const q = x as Record<string, unknown>
+  const f = q.fonti as Record<string, unknown> | undefined
+  const cli = f?.cli as Record<string, unknown> | undefined
+  const motore = f?.motore as Record<string, unknown> | undefined
+  const coda = q.coda as Record<string, unknown> | undefined
+  const conteggi = q.conteggi as Record<string, unknown> | undefined
+  return (
+    typeof q.quando === 'number' &&
+    Number.isFinite(q.quando) &&
+    typeof q.fermo === 'boolean' &&
+    Boolean(f && typeof f === 'object' && !Array.isArray(f)) &&
+    Boolean(cli && typeof cli === 'object' && !Array.isArray(cli) && typeof cli.ok === 'boolean') &&
+    Boolean(motore && typeof motore === 'object' && !Array.isArray(motore) && typeof motore.ok === 'boolean' && typeof motore.spento === 'boolean') &&
+    Boolean(conteggi && typeof conteggi === 'object' && !Array.isArray(conteggi)) &&
+    Boolean(coda && typeof coda === 'object' && !Array.isArray(coda) && Array.isArray(coda.voci) && Array.isArray(coda.decidi) && Array.isArray(coda.progetti)) &&
+    Array.isArray(q.bot) &&
+    Array.isArray(q.botInArrivo) &&
+    Array.isArray(q.attese) &&
+    Array.isArray(q.automazioni) &&
+    Array.isArray(q.messaggi) &&
+    Array.isArray(q.schede) &&
+    Array.isArray(q.progetti) &&
+    Array.isArray(q.incroci) &&
+    Array.isArray(q.zone)
+  )
+}
 /** Come finisce, col registro condiviso, il motivo di un invio che forse è arrivato. */
 const FORSE_E_BASTA = 'Check the chat: the choice may have reached it. The Regia will not send it again for this question: if it is not there, answer there.'
 
@@ -283,6 +314,7 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     nuovo.scelte = await scelteDel(nuovo, conCli && !cli.errore && !cli.parte?.parziale && codaLetta(nuovo, imp), adesso)
     quadro = nuovo
     if (!viva) return nuovo
+    salvaCache(nuovo)
 
     // La barra di stato si tocca solo quando cambia; il pannello viene avvisato a ogni giro, così sa
     // sempre quanto sono freschi i dati.
@@ -298,6 +330,26 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     await avvisa(nuovo, imp.avvisi)
     orca.panels.post('regia.cambiato', { quando: nuovo.quando })
     return nuovo
+  }
+
+  /** Salva in modo asincrono l'ultimo quadro buono, senza mai bloccare il giro né sovrascrivere con errori. */
+  function salvaCache(q: Quadro): void {
+    if (!q.fonti.cli.ok || q.fonti.cli.errore) return
+    try {
+      void Promise.resolve(orca.storage.set(CHIAVE_CACHE, q as unknown as JsonValue)).catch(() => {})
+    } catch {
+      // Lo storage non risponde: il quadro resta in memoria, non si blocca il giro.
+    }
+  }
+
+  /** Legge l'ultimo quadro valido dallo storage; assente o corrotto vale null. */
+  async function caricaCache(): Promise<Quadro | null> {
+    try {
+      const salvato = await orca.storage.get(CHIAVE_CACHE)
+      return quadroValido(salvato) ? salvato : null
+    } catch {
+      return null
+    }
   }
 
   /** I server abbinati ascoltati nell'ultimo giro sulla CLI. */
@@ -830,8 +882,22 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
   }
 
   orca.panels.handle('regia.quadro', async () => {
-    visto(quadro !== null)
-    return quadro ?? (await aggiorna())
+    if (quadro !== null) {
+      visto(true)
+      return quadro
+    }
+    const cached = await caricaCache()
+    if (quadro !== null) {
+      visto(true)
+      return quadro
+    }
+    if (cached) {
+      visto(true)
+      if (!inCorso && !timer) chiedi(true)
+      return cached
+    }
+    visto(false)
+    return await aggiorna()
   })
   orca.panels.handle('regia.aggiorna', () => {
     visto(false)

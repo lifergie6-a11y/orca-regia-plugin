@@ -7,7 +7,7 @@ import { BOTS, HOME, demoCli, demoHomes, demoSandbox, demoState } from '../demo/
 import { argomentiDi, cliDiLinux, cliDiWindows, COMANDI, envPerLaCli, eseguibileBuono, eseguibiliCli, INSIEME_COI_SERVER, INTERVALLO_SERVER_MS, leggiCliAGiri, leggiMascotta, leggiSandbox, mascotteOrca, memoriaCli, ORCA_APP, RIPROVA_BOT_MS, RIPROVA_SERVER_MS, type Dipendenze, type Posto } from './fonti'
 import { componi, componiCoda, leggiTitolo, normaCli, normaMotore, normaSandbox, offertaCreaBot, orchestratoreTra, ordinaProgetti, proveFinite, serverDi, testoAvviso, voceBarra } from './norma'
 import { impostazioniDa, NEUTRE, NOME, type Opzioni } from './opzioni'
-import { avvia, deactivate, GIRO_A_RIPOSO_MS, GIRO_CLI_MS } from './worker'
+import { avvia, CHIAVE_CACHE, deactivate, GIRO_A_RIPOSO_MS, GIRO_CLI_MS } from './worker'
 
 const NOW = Date.UTC(2026, 5, 10, 12, 0, 0)
 const con = (o: Partial<Opzioni>): Opzioni => ({ ...NEUTRE, ...o })
@@ -2553,4 +2553,338 @@ test('the proposed bot is named only from --name or from the bold text near "pro
   assert.equal(offertaCreaBot({ status: 'needs_you', question: { text: 'Create bot card, or assign?' } }, { evento: 'e1', contesto: '', chiede: 'Assign or create?', domande: [{ chiede: 'Assign or create?', opzioni: [{ etichetta: 'Assign', dettaglio: '' }, { etichetta: 'Create bot', dettaglio: '' }], consigliata: 0, multi: false }] }), null)
   // Orca does not send a structured offer: such a field alone is nothing.
   assert.equal(offertaCreaBot({ status: 'needs_you', botCreateOffer: { proposal: { name: 'Quill' } } }, null), null)
+})
+
+// ---------- SWR local snapshot cache (worker + panel) ----------
+
+test('worker SWR cache: giro() persists valid snapshots to quadro.cache, never blocks on storage errors, and never overwrites with CLI failures', async () => {
+  const f = finte()
+  let ora = NOW
+  let cliDown = false
+  f.dip.adesso = () => ora
+  const demo = f.dip.lancia
+  f.dip.lancia = async (e, a, s) => {
+    if (cliDown) throw Object.assign(new Error('spawn orca ENOENT'), { code: 'ENOENT' })
+    return demo(e, a, s)
+  }
+  const { host, worker } = await monta(f)
+  const primo = await worker.request('regia.aggiorna')
+  assert.equal(primo.fonti.cli.ok, true)
+  const salvato = host.data().storage[CHIAVE_CACHE] as any
+  assert.ok(salvato && salvato.quando === NOW && salvato.fonti.cli.ok === true && salvato.bot.length === 6)
+
+  // A subsequent CLI failure must NOT overwrite the good cached snapshot.
+  cliDown = true
+  ora += 5_000
+  const fallito = await worker.request('regia.aggiorna')
+  assert.equal(fallito.fonti.cli.ok, false)
+  assert.equal((host.data().storage[CHIAVE_CACHE] as any).quando, NOW)
+  assert.equal((host.data().storage[CHIAVE_CACHE] as any).fonti.cli.ok, true)
+
+  await attivo?.deactivate()
+  attivo = undefined
+
+  // A hanging or rejecting storage.set for quadro.cache never blocks or fails giro().
+  const g = finte()
+  const hostLento = mockHost({
+    results: { 'workspace.list': { workspaces: [], truncated: false }, 'notifications.show': { delivered: true }, 'statusBar.update': { ok: true } }
+  })
+  const lentoWorker = await mountWorker(
+    {
+      default: (orca) =>
+        avvia(
+          {
+            ...orca,
+            storage: {
+              ...orca.storage,
+              set: (k, v) => (k === CHIAVE_CACHE ? new Promise<void>(() => {}) : orca.storage.set(k, v))
+            }
+          },
+          g.dip
+        ),
+      deactivate
+    },
+    { host: hostLento, events: ['agent.status.changed', 'workspace.changed', 'workspace.created', 'workspace.removed'], commands: ['show'] }
+  )
+  attivo = lentoWorker
+  const rapido = await Promise.race([lentoWorker.request('regia.aggiorna'), new Promise<string>((r) => setTimeout(() => r('blocked'), 1000))])
+  assert.notEqual(rapido, 'blocked')
+  assert.equal((rapido as any).fonti.cli.ok, true)
+})
+
+test('worker SWR cache: cold start hitting quadro.cache returns cached immediately without awaiting aggiorna() and triggers background refresh pushing regia.cambiato', async () => {
+  const cached = quadro({}, { adesso: NOW - 120_000, fermo: true })
+  const f = finte()
+  let ora = NOW
+  f.dip.adesso = () => ora
+  const { host, worker } = await monta(f, {}, { [CHIAVE_CACHE]: structuredClone(cached) })
+
+  // Cold start with valid cache: regia.quadro returns cached immediately with 0 CLI calls.
+  const primo = await worker.request('regia.quadro')
+  assert.equal(primo.quando, NOW - 120_000)
+  assert.equal(f.lanci.length, 0, 'must not block on CLI when cache hits')
+  const sveglia = f.timer.filter((t) => !t.annullato).at(-1)
+  assert.ok(sveglia && sveglia.ms < GIRO_CLI_MS, 'must schedule immediate background refresh')
+
+  // Background refresh runs, pushes regia.cambiato, updates memory & quadro.cache.
+  sveglia.annullato = true
+  sveglia.fn()
+  await new Promise((r) => setTimeout(r, 40))
+  assert.ok(f.lanci.length > 0)
+  assert.ok(worker.posts.some((p) => p.event === 'regia.cambiato' && (p.payload as any)?.quando === NOW))
+  assert.equal((host.data().storage[CHIAVE_CACHE] as any).quando, NOW)
+  assert.equal((await worker.request('regia.quadro')).quando, NOW)
+
+  await attivo?.deactivate()
+  attivo = undefined
+
+  // Panel flow: regia.visibile(true) followed by regia.quadro still returns cache immediately and schedules only one wake timer.
+  const g = finte()
+  g.dip.adesso = () => NOW
+  const m2 = await monta(g, {}, { [CHIAVE_CACHE]: structuredClone(cached) })
+  assert.deepEqual(await m2.worker.request('regia.visibile', { visibile: true }), { visibile: true })
+  const sub = await m2.worker.request('regia.quadro')
+  assert.equal(sub.quando, NOW - 120_000)
+  assert.equal(g.lanci.length, 0)
+  assert.equal(g.timer.filter((t) => !t.annullato).length, 1)
+})
+
+test('worker SWR cache: missing or corrupt quadro.cache falls back to await aggiorna()', async () => {
+  for (const cattiva of [undefined, null, 'bad', 42, [], { quando: NOW }, { quando: 'nope', fermo: true, fonti: {}, coda: {}, bot: [] }]) {
+    const f = finte()
+    const storage: Record<string, any> = cattiva === undefined ? {} : { [CHIAVE_CACHE]: cattiva }
+    const { host, worker } = await monta(f, {}, storage)
+    const q = await worker.request('regia.quadro')
+    assert.equal(q.quando, NOW, JSON.stringify(cattiva))
+    assert.ok(f.lanci.length > 0, JSON.stringify(cattiva))
+    assert.equal((host.data().storage[CHIAVE_CACHE] as any).quando, NOW, JSON.stringify(cattiva))
+    await attivo?.deactivate()
+    attivo = undefined
+  }
+})
+
+let panelSeq = 0
+async function montaPannello(opz: {
+  localStore?: Map<string, string> | 'throw'
+  storageGet?: (key: string) => Promise<unknown>
+  request: (name: string, input?: unknown) => Promise<unknown>
+}) {
+  const prev = {
+    orca: (globalThis as any).orca,
+    document: (globalThis as any).document,
+    window: (globalThis as any).window,
+    matchMedia: (globalThis as any).matchMedia,
+    localStorage: (globalThis as any).localStorage,
+    addEventListener: (globalThis as any).addEventListener,
+    Element: (globalThis as any).Element,
+    HTMLSelectElement: (globalThis as any).HTMLSelectElement
+  }
+  const makeEl = (id = '') => {
+    const classes = new Set<string>()
+    return {
+      id,
+      innerHTML: id === 'vista' ? '<p class="scheletro">reading the data…</p>' : id === 'scr' ? 'loading' : '',
+      textContent: '',
+      hidden: false,
+      className: '',
+      dataset: {} as Record<string, string>,
+      style: {} as Record<string, string>,
+      classList: {
+        add: (...c: string[]) => c.forEach((x) => classes.add(x)),
+        remove: (...c: string[]) => c.forEach((x) => classes.delete(x)),
+        toggle: (c: string, force?: boolean) => (force === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : force ? classes.add(c) : classes.delete(c)),
+        has: (c: string) => classes.has(c)
+      },
+      setAttribute: () => {},
+      append: () => {},
+      replaceChildren: () => {},
+      addEventListener: () => {},
+      querySelectorAll: () => [],
+      contains: () => false
+    }
+  }
+  const els = new Map<string, ReturnType<typeof makeEl>>()
+  for (const id of ['fonti', 'schede', 'tabellone', 'vista', 'prova', 'scr', 'orol', 'avviso']) els.set(id, makeEl(id))
+  const winListeners = new Map<string, ((...a: any[]) => void)[]>()
+  const panelHandlers = new Map<string, ((...a: any[]) => void)[]>()
+  const docEl = makeEl('html')
+  const body = makeEl('body')
+
+  ;(globalThis as any).Element = class {}
+  ;(globalThis as any).HTMLSelectElement = class {}
+  ;(globalThis as any).matchMedia = () => ({ matches: false })
+  ;(globalThis as any).addEventListener = () => {}
+  ;(globalThis as any).window = {
+    addEventListener: (ev: string, fn: (...a: any[]) => void) => {
+      const list = winListeners.get(ev) ?? []
+      list.push(fn)
+      winListeners.set(ev, list)
+    }
+  }
+  ;(globalThis as any).document = {
+    hidden: false,
+    documentElement: docEl,
+    body,
+    activeElement: null,
+    getElementById: (id: string) => els.get(id) ?? null,
+    createElement: () => makeEl(),
+    addEventListener: () => {},
+    querySelectorAll: () => [],
+    querySelector: () => null
+  }
+  ;(globalThis as any).localStorage =
+    opz.localStore === 'throw'
+      ? {
+          getItem: () => {
+            throw new Error('SecurityError')
+          },
+          setItem: () => {
+            throw new Error('SecurityError')
+          }
+        }
+      : {
+          getItem: (k: string) => opz.localStore?.get(k) ?? null,
+          setItem: (k: string, v: string) => {
+            opz.localStore?.set(k, v)
+          }
+        }
+  ;(globalThis as any).orca = {
+    storage: {
+      get: (k: string) => (opz.storageGet ? opz.storageGet(k) : Promise.resolve(null)),
+      set: () => Promise.resolve()
+    },
+    plugin: {
+      request: (name: string, input?: unknown) => opz.request(name, input),
+      on: (ev: string, fn: (...a: any[]) => void) => {
+        const list = panelHandlers.get(ev) ?? []
+        list.push(fn)
+        panelHandlers.set(ev, list)
+      }
+    }
+  }
+
+  const url = new URL('../panel/regia.js', import.meta.url)
+  url.searchParams.set('swr', String(++panelSeq))
+  const modPromise = import(url.href)
+  const smonta = () => {
+    for (const fn of winListeners.get('pagehide') ?? []) fn()
+    for (const [k, v] of Object.entries(prev)) (globalThis as any)[k] = v
+  }
+  const emetti = (ev: string, payload?: unknown) => {
+    for (const fn of panelHandlers.get(ev) ?? []) fn(payload)
+  }
+  return { els, modPromise, emetti, smonta }
+}
+
+const quadroConBot = (quando: number, nomeBot: string) => {
+  const q = quadro({}, { adesso: quando, fermo: true })
+  q.bot[0] = { ...q.bot[0], nome: nomeBot }
+  return q
+}
+
+test('panel SWR cache: localStorage sync first frame, api.storage fallback, and anti-race protection', async () => {
+  const defer = <T,>() => {
+    let resolve!: (v: T) => void
+    const promise = new Promise<T>((r) => (resolve = r))
+    return { promise, resolve }
+  }
+
+  // 1. localStorage renders synchronously before regia.quadro resolves, then live response updates DOM and localStorage.
+  {
+    const store = new Map<string, string>()
+    const cachedQ = quadroConBot(Date.now() - 180_000, 'CachedAlpha')
+    const liveQ = quadroConBot(Date.now(), 'LiveBeta')
+    store.set('regia.quadro.cache', JSON.stringify(cachedQ))
+    const req = defer<unknown>()
+    const p = await montaPannello({
+      localStore: store,
+      request: (name) => (name === 'regia.quadro' ? req.promise : Promise.resolve({ visibile: true }))
+    })
+    try {
+      await new Promise((r) => setTimeout(r, 10))
+      assert.ok(p.els.get('vista')!.innerHTML.includes('CachedAlpha'), 'first frame renders localStorage snapshot immediately')
+      assert.ok(!p.els.get('vista')!.innerHTML.includes('reading the data'))
+      assert.notEqual(p.els.get('scr')!.innerHTML, 'loading')
+      assert.ok(p.els.get('scr')!.innerHTML.includes('agent'))
+      assert.ok(p.els.get('fonti')!.innerHTML.includes('min ago'), 'header reflects cached quadro.quando timestamp')
+
+      req.resolve(liveQ)
+      await p.modPromise
+      assert.ok(p.els.get('vista')!.innerHTML.includes('LiveBeta'))
+      assert.equal(JSON.parse(store.get('regia.quadro.cache')!).quando, liveQ.quando)
+    } finally {
+      p.smonta()
+    }
+  }
+
+  // 2. When localStorage throws (sandbox), api.storage.get('quadro.cache') renders first frame before regia.quadro returns.
+  {
+    const cachedQ = quadroConBot(Date.now() - 90_000, 'StorageGamma')
+    const liveQ = quadroConBot(Date.now(), 'LiveDelta')
+    const req = defer<unknown>()
+    const p = await montaPannello({
+      localStore: 'throw',
+      storageGet: async (k) => (k === CHIAVE_CACHE ? cachedQ : null),
+      request: (name) => (name === 'regia.quadro' ? req.promise : Promise.resolve({ visibile: true }))
+    })
+    try {
+      await new Promise((r) => setTimeout(r, 15))
+      assert.ok(p.els.get('vista')!.innerHTML.includes('StorageGamma'), 'api.storage fallback renders before worker responds')
+      req.resolve(liveQ)
+      await p.modPromise
+      assert.ok(p.els.get('vista')!.innerHTML.includes('LiveDelta'))
+    } finally {
+      p.smonta()
+    }
+  }
+
+  // 3. Anti-race: slow api.storage.get('quadro.cache') resolving AFTER live regia.quadro must never overwrite live UI.
+  {
+    const staleQ = quadroConBot(Date.now() - 300_000, 'StaleEpsilon')
+    const liveQ = quadroConBot(Date.now(), 'LiveZeta')
+    const slowStorage = defer<unknown>()
+    const p = await montaPannello({
+      localStore: new Map(),
+      storageGet: (k) => (k === CHIAVE_CACHE ? slowStorage.promise : Promise.resolve(null)),
+      request: (name) => (name === 'regia.quadro' ? Promise.resolve(liveQ) : Promise.resolve({ visibile: true }))
+    })
+    try {
+      await p.modPromise
+      assert.ok(p.els.get('vista')!.innerHTML.includes('LiveZeta'))
+      slowStorage.resolve(staleQ)
+      await new Promise((r) => setTimeout(r, 15))
+      assert.ok(p.els.get('vista')!.innerHTML.includes('LiveZeta'))
+      assert.ok(!p.els.get('vista')!.innerHTML.includes('StaleEpsilon'), 'slow cache must never overwrite live quadro')
+    } finally {
+      p.smonta()
+    }
+  }
+
+  // 4. Anti-race: out-of-order initial regia.quadro resolving AFTER a newer regia.cambiato refresh must not regress UI.
+  {
+    const olderQ = quadroConBot(Date.now() - 60_000, 'OlderEta')
+    const freshQ = quadroConBot(Date.now(), 'FreshTheta')
+    const firstReq = defer<unknown>()
+    let calls = 0
+    const p = await montaPannello({
+      localStore: new Map(),
+      request: (name) => {
+        if (name !== 'regia.quadro') return Promise.resolve({ visibile: true })
+        calls++
+        return calls === 1 ? firstReq.promise : Promise.resolve(freshQ)
+      }
+    })
+    try {
+      await new Promise((r) => setTimeout(r, 10))
+      p.emetti('regia.cambiato', { quando: freshQ.quando })
+      await new Promise((r) => setTimeout(r, 15))
+      assert.ok(p.els.get('vista')!.innerHTML.includes('FreshTheta'))
+      firstReq.resolve(olderQ)
+      await p.modPromise
+      assert.ok(p.els.get('vista')!.innerHTML.includes('FreshTheta'))
+      assert.ok(!p.els.get('vista')!.innerHTML.includes('OlderEta'), 'older response must never overwrite newer regia.cambiato data')
+    } finally {
+      p.smonta()
+    }
+  }
 })
