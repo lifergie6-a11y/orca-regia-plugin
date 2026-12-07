@@ -5,7 +5,7 @@
 // messaggio o di un prompt.
 import { EDIZIONE } from './edizione'
 import { NOME, opzioniPredefinite, type Opzioni } from './opzioni'
-import type { Agente, AltraChat, Attesa, Bot, Coda, Domanda, Figlio, Fonti, Messaggio, OffertaBot, Progetto, Prova, Quadro, Scheda, VoceCoda } from './protocol'
+import type { Agente, AltraChat, Attesa, Bot, Coda, DettaglioEvento, DettaglioFile, DettaglioItem, Domanda, Figlio, Fonti, Messaggio, OffertaBot, Progetto, Prova, Quadro, Scheda, VoceCoda } from './protocol'
 
 type Grezzo = any
 
@@ -133,11 +133,17 @@ const SIGLA = /^[A-Za-z0-9][A-Za-z0-9:_-]{0,127}$/
 /** La richiesta del pannello quando si preme un'opzione, controllata: solo uid, evento e due numeri nei limiti di Orca. */
 export function richiestaScelta(x: unknown): import('./protocol').RichiestaScelta | null {
   if (!x || typeof x !== 'object') return null
-  const { item, evento, q, o } = x as Record<string, unknown>
+  const { item, evento, q, o, diretto, botId, numero } = x as Record<string, unknown>
   if (typeof item !== 'string' || !SIGLA.test(item) || typeof evento !== 'string' || !SIGLA.test(evento)) return null
   if (!Number.isInteger(q) || !Number.isInteger(o)) return null
   if ((q as number) < 0 || (q as number) >= MASSIMO_QUESITI || (o as number) < 0 || (o as number) >= MASSIMO_OPZIONI) return null
-  return { item, evento, q: q as number, o: o as number }
+  const out: import('./protocol').RichiestaScelta = { item, evento, q: q as number, o: o as number }
+  if (diretto === true) {
+    out.diretto = true
+    if (typeof botId === 'string' && ID_UUID.test(botId)) out.botId = botId
+    if (typeof numero === 'number' && Number.isInteger(numero) && numero > 0 && numero <= 999_999_999) out.numero = numero
+  }
+  return out
 }
 
 /**
@@ -194,6 +200,102 @@ export const MITTENTE_SCELTE = EDIZIONE.mittente ?? 'regia'
 
 /** L'oggetto del messaggio di una scelta: testo fisso col numero dell'item. */
 export const oggettoScelta = (numero: number): string => EDIZIONE.oggettoScelta?.(numero) ?? `Regia · choice · item ${numero}`
+
+/** L'oggetto del messaggio di una risposta a testo libero: testo fisso col numero dell'item. */
+export const oggettoRisposta = (numero: number): string => `Regia · reply · item ${numero}`
+
+/** Il messaggio per il bot quando il proprietario risponde a testo libero dal pannello Regia. */
+export function messaggioRisposta(x: { numero: number; titolo: string; testo: string; quando: number }): { oggetto: string; corpo: string } | null {
+  const testo = String(x.testo ?? '').replace(/\r\n?/g, '\n').trim()
+  if (!testo || !Number.isInteger(x.numero) || x.numero <= 0) return null
+  const corpo = [
+    `Your owner replied from the Regia workbench:`,
+    ``,
+    `Item: ${x.numero} · ${rigaPulita(x.titolo, 200)}`,
+    `Time: ${oraScelta(x.quando)}`,
+    ``,
+    testo.slice(0, 8000),
+    ``,
+    `Please record this reply on item ${x.numero} as your owner's answer and proceed accordingly.`
+  ].join('\n')
+  return { oggetto: oggettoRisposta(x.numero), corpo }
+}
+
+function testoIntero(valore: unknown, limite: number, casa = ''): string {
+  let t = String(valore ?? '').replace(/\r\n?/g, '\n').trim()
+  if (casa) t = t.split(casa).join('~')
+  return t.length <= limite ? t : t.slice(0, limite - 1).trimEnd() + '…'
+}
+
+function normaFiles(lista: unknown, casa = ''): DettaglioFile[] {
+  if (!Array.isArray(lista)) return []
+  return lista
+    .map((f: any) => {
+      const percorso = typeof f === 'string' ? f : String(f?.path ?? f?.url ?? f?.name ?? '')
+      if (!percorso) return null
+      const pulito = casa ? percorso.split(casa).join('~') : percorso
+      const nome = String((typeof f === 'object' && f?.name) || pulito.split('/').filter(Boolean).pop() || pulito).slice(0, 120)
+      const tipo = String((typeof f === 'object' && (f?.mimeType ?? f?.type ?? f?.kind)) || '').slice(0, 60)
+      return { nome, percorso: pulito.slice(0, 400), tipo }
+    })
+    .filter((x): x is DettaglioFile => x !== null)
+}
+
+/** Normalizza l'uscita completa di `bot item show` (item + cronologia eventi). */
+export function normaDettaglioItem(rawItem: Grezzo, rawEvents: Grezzo[], casa = '', adesso = Date.now()): DettaglioItem | null {
+  if (!rawItem || typeof rawItem !== 'object') return null
+  const numero = Number(rawItem.number ?? 0)
+  if (!Number.isInteger(numero) || numero <= 0) return null
+  const evLista = Array.isArray(rawEvents) ? rawEvents : []
+  const domandaEv = rawItem.question?.eventId ? evLista.find((ev: any) => ev && String(ev.id ?? '') === String(rawItem.question.eventId)) : null
+  const domanda = normaDomanda(rawItem.question, casa)
+  const contesto = testoIntero(domandaEv?.data?.ask?.context ?? rawItem.question?.ask?.context ?? rawItem.question?.text ?? rawItem.question?.gist ?? '', 16_000, casa)
+  const attesa = typeof rawItem.wait === 'string' ? testoIntero(rawItem.wait, 500, casa) : testoIntero(rawItem.wait?.note ?? rawItem.wait?.reason ?? '', 500, casa)
+  const eventi: DettaglioEvento[] = evLista
+    .filter((ev: any) => ev && typeof ev === 'object' && (ev.kind === 'commented' || ev.kind === 'status' || ev.kind === 'closed' || ev.kind === 'reopened'))
+    .slice(-30)
+    .map((ev: any): DettaglioEvento => {
+      const data = ev.data && typeof ev.data === 'object' ? ev.data : {}
+      const actorKind = String(ev.actor?.kind ?? '')
+      const ruolo: 'owner' | 'bot' | 'altro' = actorKind === 'owner' ? 'owner' : actorKind === 'bot' ? 'bot' : 'altro'
+      const chi = ruolo === 'owner' ? 'You' : String(ev.actor?.name ?? rawItem.owner?.name ?? (ruolo === 'bot' ? 'Bot' : 'System')).slice(0, 60)
+      let testo = ''
+      let evContesto = ''
+      if (ev.kind === 'commented') {
+        evContesto = testoIntero(data.ask?.context ?? '', 12_000, casa)
+        testo = testoIntero(data.text ?? '', 12_000, casa)
+      } else if (ev.kind === 'status') {
+        const da = String(data.from ?? '').replace(/_/g, ' ')
+        const a = String(data.to ?? '').replace(/_/g, ' ')
+        testo = da && a ? `${da} → ${a}` : a || da
+      } else {
+        testo = testoIntero(data.note ?? data.reason ?? ev.kind, 400, casa)
+      }
+      return {
+        id: String(ev.id ?? ''),
+        tipo: String(ev.kind ?? ''),
+        chi,
+        ruolo,
+        testo,
+        contesto: evContesto,
+        files: normaFiles(data.files, casa),
+        quando: ms(ev.at)
+      }
+    })
+  return {
+    numero,
+    uid: String(rawItem.uid ?? ''),
+    titolo: corto(rawItem.title ?? `#${numero}`, 220, casa),
+    stato: String(rawItem.status ?? 'planned'),
+    descrizione: testoIntero(rawItem.description ?? '', 8000, casa),
+    fattoQuando: testoIntero(rawItem.doneMeans ?? '', 2000, casa),
+    attesa,
+    contesto,
+    domanda,
+    eventi,
+    lettoIl: adesso
+  }
+}
 
 /**
  * La chat di un item è quella di un gruppo di bot (`bot item show` → `chat.id`, «bot-group-member-…»). Orca

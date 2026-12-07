@@ -589,6 +589,7 @@ export function flusso(q, ora) {
     const vivi = b.worker.filter((w) => w.agenti.length)
     const conLead = lead && b !== lead ? tra(b.nome, lead.nome) : []
     return {
+      id: b.id,
       nome: b.nome,
       aperti: b.item.length,
       ico: chiaveIcona(b),
@@ -797,8 +798,9 @@ function disegno(f, largo, vista = {}) {
   const o = f.orchestratore
   const [xt, wt] = m.tu, [xh, wh] = m.lead, [xu, wu] = m.uff
   const yTu = Y.tu + A.tu / 2, yLead = Y.lead - A.lead / 2, yLeadGiu = Y.lead + A.lead / 2
-  const chatLead = o ? (o.snodo ? azVai('coda') : azApri(o.chat, 'bot:' + o.nome)) : ''
-  const clicChat = (b) => (b.snodo ? T.hover.queueView : T.hover.botChat(b.nome, b.chat))
+  const botAttivoId = vista.botAttivoId || ''
+  const chatLead = o ? (o.snodo ? azVai('coda') : ` data-bot-items="${e(o.id)}"`) : ''
+  const clicChat = (b) => (b.snodo ? T.hover.queueView : 'Click to inspect this bot\'s items below')
   const codaDice = o ? [T.hover.toYou(o.nome), T.hover.tasksWaitingAnswer(plurale(o.aspettano, ...T.n.taskIs)), T.hover.inQueueOverall(o.inCoda), T.hover.queueView] : []
   if (o && o.aspettano) {
     const vaiCoda = azVai('coda') + info(codaDice)
@@ -817,7 +819,7 @@ function disegno(f, largo, vista = {}) {
   nodi.push({ x: xt, y: Y.tu, w: wt, h: A.tu, forma: 'riga', ico: '·tu', ...(EDIZIONE.tu ? { umano: largo ? 256 : 128, nome: EDIZIONE.tu.nome, righe: EDIZIONE.tu.righe } : { nome: T.diagramma.you, righe: [] }), classe: 'tu', dice: [EDIZIONE.tu ? EDIZIONE.tu.dice : T.diagramma.you, o ? (o.aspettano ? T.hover.tasksWaitingIn(plurale(o.aspettano, ...T.n.taskIs), o.snodo ? T.coda.theQueue : T.coda.botQueue(o.nome)) : T.hover.nothingWaitingIn(o.snodo ? T.coda.theQueue : T.coda.botQueue(o.nome))) : '', u.aspettano ? T.hover.agentsWaitingTerminals(plurale(u.aspettano, ...T.n.agentIs)) : T.hover.noAgentWaitingTerminals] })
   nodi.push(
     o
-      ? { x: xh, y: Y.lead, w: wh, h: A.lead, k: o.stato[0], forma: 'riga', ico: o.ico, foto: o.foto, sua: o.sua, emoji: o.emoji, ctx: o.ctx || null, id, nome: o.nome, righe: [o.snodo ? T.diagramma.allBots : T.diagramma.orchestrator, o.stato[1]], azione: chatLead, figli: figliDi(o), ora: f.ora, dice: [o.snodo ? T.hover.queueNode : T.hover.orchestrator(o.nome), o.stato[1], o.ctx ? CTX.riga1(o.ctx) : '', dicePerFigli(o), T.hover.queueLine(o.aspettano, o.inCoda), o.consegne ? T.hover.handoffs(plurale(o.consegne, ...T.n.handoff), o.inCorso) : '', o.msgWorker ? T.hover.todayWithWorkers(messaggi(o.msgWorker)) : '', clicChat(o)], pillola: o.aspettano && o.stato[0] === 'aspetta' ? { azione: azVai('coda'), chiave: 'coda:' + o.nome, dice: [T.hover.tasksWaiting(plurale(o.aspettano, ...T.n.taskIs)), T.hover.queueView] } : null }
+      ? { x: xh, y: Y.lead, w: wh, h: A.lead, k: o.stato[0], forma: 'riga', ico: o.ico, foto: o.foto, sua: o.sua, emoji: o.emoji, ctx: o.ctx || null, id, nome: o.nome, righe: [o.snodo ? T.diagramma.allBots : T.diagramma.orchestrator, o.stato[1]], classe: !o.snodo && o.id && o.id === botAttivoId ? 'scelto-bot' : '', azione: chatLead, figli: figliDi(o), ora: f.ora, dice: [o.snodo ? T.hover.queueNode : T.hover.orchestrator(o.nome), o.stato[1], o.ctx ? CTX.riga1(o.ctx) : '', dicePerFigli(o), T.hover.queueLine(o.aspettano, o.inCoda), o.consegne ? T.hover.handoffs(plurale(o.consegne, ...T.n.handoff), o.inCorso) : '', o.msgWorker ? T.hover.todayWithWorkers(messaggi(o.msgWorker)) : '', clicChat(o)], pillola: o.aspettano && o.stato[0] === 'aspetta' ? { azione: azVai('coda'), chiave: 'coda:' + o.nome, dice: [T.hover.tasksWaiting(plurale(o.aspettano, ...T.n.taskIs)), T.hover.queueView] } : null }
       : { x: xh, y: Y.lead, w: wh, h: A.lead, k: 'previsto', forma: 'riga', ico: f.lead, nome: f.lead, righe: [T.diagramma.orchestrator, T.diagramma.notBotYet], classe: 'previsto', dice: [T.hover.orchestrator(f.lead), T.hover.notOrcaBot, T.hover.checkSetting] }
   )
   const statoUfficio = u.aspettano ? `${u.aspettano} ${T.stato.waitingOnYou}` : u.errori ? `${u.errori} ${T.stato.failing}` : T.diagramma.noOneWaiting
@@ -857,15 +859,17 @@ function disegno(f, largo, vista = {}) {
     const { r } = posto(i), x = xb[i], su = cima[r]
     // Dal centro parte un filo per ogni bot della prima riga e uno per ogni canale.
     const xa = xh + (mete.indexOf(arrivo[i]) - (mete.length - 1) / 2) * Math.min(26, (wh - 30) / Math.max(mete.length, 1))
-    const chat = azApri(b.chat, 'bot:' + b.nome)
-    const filo = chat + info(`${f.lead} ↔ ${b.nome}`, b.previsto ? T.hover.comingSoonNotBot : f.diTutti ? T.hover.openInQueue(plurale(b.aperti, ...T.n.openItem)) : T.hover.today(messaggi(b.msg)), b.vivo ? T.hover.active15 : '', clicChat(b))
+    const seleziona = b.previsto ? '' : ` data-bot-items="${e(b.id)}"`
+    const clicBot = b.previsto ? '' : 'Click to inspect this bot\'s items below'
+    const filo = seleziona + info(`${f.lead} ↔ ${b.nome}`, b.previsto ? T.hover.comingSoonNotBot : f.diTutti ? T.hover.openInQueue(plurale(b.aperti, ...T.n.openItem)) : T.hover.today(messaggi(b.msg)), b.vivo ? T.hover.active15 : '', clicBot)
     const via = r ? `M${xa} ${yLeadGiu} L${arrivo[i]} ${cima[0] - 12} V${su - 9} H${x} V${su - 2}` : `M${xa} ${yLeadGiu} L${x} ${su - 2}`
     // I fili accesi si disegnano dopo, sopra quelli fermi che fanno la stessa strada.
     filiBot.push([b.vivo && !b.previsto ? 1 : 0, arco(via, b.previsto ? 'previsto tratto' : b.vivo ? 'vivo' : 'fermo', b.msg, filo)])
     if (b.msg) scritte.push({ gruppo: 'bot', x: xa + (x - xa) * 0.6, y: yLeadGiu + (su - yLeadGiu) * 0.6 + 3, t: T.diagramma.msgToday(b.msg), classe: b.vivo ? 'vivo' : '', ancora: 'middle', extra: filo })
     // Con le carte strette lo stato si dice in meno lettere.
     const breve = wb < 96 ? b.stato[1].replace(T.stato.workersBusy, wb < 80 ? T.stato.working : T.stato.workersBusy).replace(T.stato.waitingOnYou, T.stato.forYou) : b.stato[1]
-    carteBot.push({ x, y: su + altaRiga[r] / 2, w: wb, h: altaRiga[r], k: b.stato[0], ico: b.ico, foto: b.foto, sua: b.sua, emoji: b.emoji, ctx: b.ctx || null, id, nome: b.nome, aCapo: true, righe: [breve], classe: b.previsto ? 'previsto' : '', azione: chat, figli: figliDi(b), ora: f.ora, msg: b.msg ? { n: b.msg, vivo: b.vivo, dice: T.hover.todayWithLead(messaggi(b.msg), f.lead) } : null, dice: [T.hover.botKind(b.nome, b.previsto), b.previsto ? T.hover.notOrcaBotYet : b.stato[1], b.ctx ? CTX.riga1(b.ctx) : '', b.previsto ? '' : f.diTutti ? T.hover.openInQueue(plurale(b.aperti, ...T.n.openItem)) : T.hover.todayWithLead(messaggi(b.msg), f.lead), dicePerFigli(b), ...lavoroDi(b), clicChat(b)] })
+    const sceltoCls = !b.previsto && b.id && b.id === botAttivoId ? ' scelto-bot' : ''
+    carteBot.push({ x, y: su + altaRiga[r] / 2, w: wb, h: altaRiga[r], k: b.stato[0], ico: b.ico, foto: b.foto, sua: b.sua, emoji: b.emoji, ctx: b.ctx || null, id, nome: b.nome, aCapo: true, righe: [breve], classe: (b.previsto ? 'previsto' : '') + sceltoCls, azione: seleziona, figli: figliDi(b), ora: f.ora, msg: b.msg ? { n: b.msg, vivo: b.vivo, dice: T.hover.todayWithLead(messaggi(b.msg), f.lead) } : null, dice: [T.hover.botKind(b.nome, b.previsto), b.previsto ? T.hover.notOrcaBotYet : b.stato[1], b.ctx ? CTX.riga1(b.ctx) : '', b.previsto ? '' : f.diTutti ? T.hover.openInQueue(plurale(b.aperti, ...T.n.openItem)) : T.hover.todayWithLead(messaggi(b.msg), f.lead), dicePerFigli(b), ...lavoroDi(b), clicBot] })
   })
   archi.push(...filiBot.sort((x, y) => x[0] - y[0]).map((x) => x[1]))
   nodi.push(...carteBot)
@@ -1099,7 +1103,8 @@ function domanda(v, dove, esiti, bot, verso) {
   if (!quesiti.length) return `${cb}<p class="contesto">${e(d.contesto)}</p>`
   const molti = quesiti.length > 1
   const chi = v.bot || bot || ''
-  return `${cb}<div class="quesiti">${quesiti
+  const anteprima = d.contesto ? `<p class="contesto">${e(d.contesto)}</p>` : ''
+  return `${cb}${anteprima}<div class="quesiti">${quesiti
     .map((x, q) => {
       const fatti = esitiDomanda(v, q, x, esiti || {})
       const ferma = (es) => es && (es.stato === 'invio' || es.stato === 'inviata')
@@ -1384,12 +1389,252 @@ function menuServer(q) {
   return `<div class="invio-scelte server-abbinati"><label class="scegli" title="${e(T.server.hint)}"><span class="suono">${T.server.label}</span><select data-server-scelto data-k="server-scelto"${scelto ? ' class="scelto"' : ''}>${voce('', T.server.none)}${voce('*', T.server.every)}${noti.map((s) => voce(s.via, e(s.nome))).join('')}${sparito ? voce(scelto, T.server.gone(e(q.serverScelto.nome))) : ''}</select></label><p class="muto">${dice}</p></div>`
 }
 
-/** Dall'alto: il diagramma, poi le schede dei bot. La coda in breve sta nella scheda del bot che la tiene (se non c'è, o è di tutti, in fondo); intera, nella vista «Coda». */
+/** Ordina gli item di un bot: prima quelli in attesa di risposta, poi in corso, poi gli altri. */
+export function ordinaItemBot(items) {
+  const peso = (s) => (s === 'needs_you' ? 0 : s === 'in_progress' ? 1 : s === 'blocked' ? 2 : 3)
+  return [...(items || [])].sort((a, b) => peso(a.stato) - peso(b.stato) || (b.ultimaAttivita || 0) - (a.ultimaAttivita || 0) || b.numero - a.numero)
+}
+
+/** Quale bot mostrare nel banco Items della Overview: quello scelto, altrimenti il primo con item `needs_you`, poi con item aperti, poi il primo. */
+export function botAttivo(q, vista = {}) {
+  const bots = (q && q.bot) || []
+  if (!bots.length) return null
+  if (vista.botScelto) {
+    const trovato = bots.find((b) => b.id === vista.botScelto)
+    if (trovato) return trovato
+  }
+  return bots.find((b) => (b.item || []).some((i) => i.stato === 'needs_you')) || bots.find((b) => (b.item || []).length > 0) || bots[0]
+}
+
+/** Quale item mostrare per il bot attivo nel banco Items della Overview. */
+export function itemAttivo(b, vista = {}) {
+  if (!b) return null
+  const ordinati = ordinaItemBot(b.item)
+  if (!ordinati.length) return null
+  const chiave = vista.itemScelto || ''
+  if (chiave.startsWith(b.id + ':')) {
+    const num = Number(chiave.slice(b.id.length + 1))
+    const trovato = ordinati.find((i) => i.numero === num)
+    if (trovato) return trovato
+  }
+  return ordinati[0]
+}
+
+/** Formattazione inline sicura su testo già ripulito con `e()` (grassetto, codice inline, link http/https). */
+function inlineMd(s) {
+  return s
+    .replace(/`([^`\n]{1,240})`/g, '<code class="md-code">$1</code>')
+    .replace(/\*\*([^*\n]{1,300})\*\*/g, '<strong>$1</strong>')
+    .replace(/\[([^\]]{1,120})\]\((https?:\/\/[^\s)]+)\)/g, '<span class="md-link" title="$2">$1</span>')
+}
+
+/** Trasforma Markdown in HTML sicuro: prima escapa tutto con `e()`, poi formatta titoli, elenchi e blocchi codice. */
+export function markdownSicuro(testo) {
+  if (!testo) return ''
+  const righe = String(testo).replace(/\r\n?/g, '\n').split('\n')
+  const out = []
+  let inCode = false
+  let codeBuf = []
+  for (const raw of righe) {
+    if (/^\s*```/.test(raw)) {
+      if (inCode) {
+        out.push(`<pre class="md-pre"><code>${e(codeBuf.join('\n'))}</code></pre>`)
+        codeBuf = []
+        inCode = false
+      } else {
+        inCode = true
+      }
+      continue
+    }
+    if (inCode) {
+      codeBuf.push(raw)
+      continue
+    }
+    const trim = raw.trim()
+    if (!trim) {
+      out.push('<div class="md-gap" aria-hidden="true"></div>')
+      continue
+    }
+    const h = /^(#{1,4})\s+(.+)$/.exec(trim)
+    if (h) {
+      out.push(`<p class="md-h md-h${h[1].length}">${inlineMd(e(h[2]))}</p>`)
+      continue
+    }
+    const li = /^(\s*)(?:[-*•]|\d+\.)\s+(.+)$/.exec(raw)
+    if (li) {
+      const liv = Math.min(3, Math.floor(li[1].length / 2))
+      out.push(`<div class="md-li md-l${liv}"><span class="md-bul" aria-hidden="true">·</span><span>${inlineMd(e(li[2]))}</span></div>`)
+      continue
+    }
+    out.push(`<p class="md-p">${inlineMd(e(trim))}</p>`)
+  }
+  if (inCode && codeBuf.length) out.push(`<pre class="md-pre"><code>${e(codeBuf.join('\n'))}</code></pre>`)
+  return out.join('')
+}
+
+/** Rimuove da `contesto` le righe di domande/opzioni già disegnate sotto, quando `item.question.text` li contiene insieme. */
+function soloContesto(det, it) {
+  const base = (det && det.contesto) || (it.domanda && it.domanda.contesto) || ''
+  const dom = (det && det.domanda) || it.domanda
+  if (!base || !dom || !dom.domande || !dom.domande.length) return base
+  const prima = dom.domande[0].chiede
+  if (!prima) return base
+  const idx = base.indexOf(prima)
+  // Se il testo di `question.text` ripete in fondo la domanda strutturata, tieni la parte narrativa sopra.
+  if (idx > 40) return base.slice(0, idx).trim()
+  return base
+}
+
+/** Opzioni di risposta rapida dentro il banco Overview: inviano direttamente al bot che possiede l'item. */
+function domandeBanco(b, it, dom, esiti) {
+  const quesiti = (dom && dom.domande) || []
+  if (it.stato !== 'needs_you' || !quesiti.length) return ''
+  const uid = `${b.id}:${it.uid}`
+  const molti = quesiti.length > 1
+  return `<div class="quesiti banco-quesiti">${quesiti
+    .map((x, q) => {
+      const fatti = (x.multi ? x.opzioni.map((_, i) => esiti[chiaveScelta(uid, dom.evento, q, i)]) : [esiti[chiaveScelta(uid, dom.evento, q)]]).filter((es) => es && x.opzioni[es.o])
+      const ferma = (es) => es && (es.stato === 'invio' || es.stato === 'inviata')
+      const tasti = x.opzioni.map((o, i) => {
+        const si = x.consigliata === i
+        const suo = fatti.find((es) => es.o === i)
+        const spento = x.multi ? ferma(suo) : fatti.some(ferma)
+        const premuta = suo && suo.stato !== 'cambiata'
+        const dice = `${LETTERE[i] || '·'}: ${o.etichetta}${si ? ` (${T.coda.recommended})` : ''}. Sends directly to ${b.nome}.`
+        return `<button type="button" class="scelta${si ? ' si' : ''}${premuta ? ` premuta ${suo.stato}` : ''}" data-scelta-diretta="${e(uid)}" data-bot-id="${e(b.id)}" data-item-num="${it.numero}" data-evento="${e(dom.evento)}" data-q="${q}" data-o="${i}" data-k="banco-scelta:${e(uid)}:${q}:${i}" title="${e(dice)}"${spento ? ' disabled' : ''}${premuta ? ' aria-current="true"' : ''}><b class="lettera" aria-hidden="true">${LETTERE[i] || '·'}</b><span class="op-testo">${e(o.etichetta)}${o.dettaglio ? `<span class="spiega">${e(o.dettaglio)}</span>` : ''}</span>${suo && suo.stato === 'inviata' ? '<span class="spunta" aria-hidden="true">✓</span>' : si ? `<span class="consigliata">${T.coda.recommended}</span>` : ''}</button>`
+      })
+      return `<div class="quesito" role="group" aria-label="${e(x.chiede)}"><p class="chiede">${molti ? `<b class="num">${q + 1}.</b> ` : ''}${e(x.chiede)}</p>${tasti.length ? `<div class="scelte">${tasti.join('')}</div>` : ''}${fatti.map((es) => esitoScelta(es, x.opzioni[es.o], b.nome, b.nome)).join('')}</div>`
+    })
+    .join('')}</div>`
+}
+
+/** Banco Items integrato nella Overview: mostra gli item del bot selezionato nel diagramma, con contesto completo, cronologia e risposta. */
+export function bancoBot(q, ora, vista = {}) {
+  const b = botAttivo(q, vista)
+  if (!b) return ''
+  const [k, statoTesto] = statoBot(b)
+  const items = ordinaItemBot(b.item)
+  const attivo = itemAttivo(b, vista)
+  const chat = chatDi(b)
+  const needN = items.filter((i) => i.stato === 'needs_you').length
+  const chiaveDet = attivo ? `${b.id}:${attivo.numero}` : ''
+  const detStato = chiaveDet && vista.dettagli ? vista.dettagli[chiaveDet] : null
+  const det = detStato && detStato.stato === 'pronto' ? detStato.dettaglio : null
+  const esiti = esitiDi(q, vista.esiti || {})
+  const bozza = (chiaveDet && vista.bozze && vista.bozze[chiaveDet]) || ''
+  const esitoRisp = (chiaveDet && vista.risposte && vista.risposte[chiaveDet]) || null
+
+  const testa = `<div class="banco-testa">
+    <div class="banco-chi">
+      ${ritratto({ nome: b.nome, ico: chiaveIcona(b), bot: true, foto: b.foto, sua: suaDi(b), emoji: b.emoji ?? null })}
+      <div class="banco-info">
+        <div class="banco-riga"><span class="bot-nome taglia">${e(b.nome)}</span><span class="stato ${k}">${segno(k)}${e(statoTesto)}</span>${vecchioSu(b)}</div>
+        <p class="muto">${items.length ? `${items.length} open${needN ? ` · ${needN} needs you` : ''}` : 'No open items'}${b.specialita ? ` · ${e(b.specialita)}` : ''}</p>
+      </div>
+    </div>
+    <div class="banco-azioni">
+      ${chiaveDet ? `<button type="button" class="tasto banco-btn" data-dettaglio-aggiorna="${e(chiaveDet)}" data-bot-id="${e(b.id)}" data-item-num="${attivo.numero}" title="Reload item details">↻ Refresh</button>` : ''}
+      ${chat ? `<button type="button" class="tasto banco-btn"${azApri(chat)}>${T.bot.openChat}</button>` : ''}
+    </div>
+  </div>`
+
+  if (!items.length || !attivo) {
+    return `<section class="banco-bot box c-${k}" id="banco-bot" aria-label="${e(b.nome)} items">${testa}<div class="banco-vuoto muto">No open items for ${e(b.nome)}. Click any bot in the diagram above to switch.</div></section>`
+  }
+
+  const listaHtml = `<div class="banco-lista" data-scorre="banco-lista" role="listbox" aria-label="${e(b.nome)} open items">${items
+    .map((it) => {
+      const [sk, stLabel] = STATO_ITEM[it.stato] || ['fermo', it.stato]
+      const ck = chiave(sk)
+      const sel = it.numero === attivo.numero
+      const da = it.ultimaAttivita ? fa(it.ultimaAttivita, ora) : it.nato ? fa(it.nato, ora) : ''
+      return `<button type="button" class="banco-voce c-${ck}${sel ? ' attiva' : ''}" role="option" aria-selected="${sel}" data-sel-item="${e(b.id)}:${it.numero}" data-k="sel-item:${e(b.id)}:${it.numero}">
+        <span class="bv-top"><span class="bv-num">#${it.numero}</span><span class="bv-st c-${ck}">${segno(ck)}${e(stLabel)}</span>${da ? `<span class="bv-da muto">${e(da)}</span>` : ''}</span>
+        <span class="bv-titolo">${e(titoloPulito(q, b, it))}</span>
+      </button>`
+    })
+    .join('')}</div>`
+
+  const [ak, aLabel] = STATO_ITEM[attivo.stato] || ['fermo', attivo.stato]
+  const ack = chiave(ak)
+  const dom = (det && det.domanda) || attivo.domanda
+  const contesto = soloContesto(det, attivo)
+  const files = []
+  const vistiFile = new Set()
+  for (const ev of (det && det.eventi) || []) {
+    for (const f of ev.files || []) {
+      const fk = f.percorso || f.nome
+      if (!vistiFile.has(fk)) {
+        vistiFile.add(fk)
+        files.push(f)
+      }
+    }
+  }
+  const commenti = ((det && det.eventi) || []).filter((ev) => ev.tipo === 'commented' && (ev.testo || ev.contesto || (ev.files && ev.files.length)))
+  const storiaHtml = commenti.length
+    ? `<details class="banco-storia"><summary>Comments & history (${commenti.length})</summary><ol class="banco-ev-lista">${[...commenti]
+        .reverse()
+        .map((ev) => {
+          const corpo = ev.contesto || ev.testo
+          const allegati = (ev.files || []).length ? `<div class="banco-files">${ev.files.map((f) => `<span class="banco-file" title="${e(f.percorso)}">📎 ${e(f.nome)}</span>`).join('')}</div>` : ''
+          return `<li class="banco-ev ruolo-${e(ev.ruolo)}"><div class="bev-meta"><b>${e(ev.chi)}</b>${ev.quando ? `<span class="muto">${e(giornoOra(ev.quando, ora))}</span>` : ''}</div><div class="md-corpo">${markdownSicuro(corpo)}</div>${allegati}</li>`
+        })
+        .join('')}</ol></details>`
+    : ''
+
+  const metaExtra = [
+    det && det.descrizione && det.descrizione !== contesto ? `<div class="banco-meta-blk"><span class="bm-k">Description</span><div class="md-corpo">${markdownSicuro(det.descrizione)}</div></div>` : '',
+    det && det.fattoQuando ? `<div class="banco-meta-blk"><span class="bm-k">Done means</span><p class="md-p">${e(det.fattoQuando)}</p></div>` : '',
+    det && det.attesa ? `<div class="banco-meta-blk"><span class="bm-k">Waiting on</span><p class="md-p">${e(det.attesa)}</p></div>` : ''
+  ].filter(Boolean).join('')
+
+  const filesHtml = files.length ? `<div class="banco-files">${files.map((f) => `<span class="banco-file" title="${e(f.percorso)}">📎 ${e(f.nome)}</span>`).join('')}</div>` : ''
+  const statoCarica = detStato && detStato.stato === 'carica' ? `<p class="banco-stato muto">Loading full context from Orca…</p>` : detStato && detStato.stato === 'errore' ? `<p class="banco-stato c-errore">${e(detStato.motivo || 'Cannot load details')}</p>` : ''
+  const statoRisp = esitoRisp
+    ? esitoRisp.stato === 'invio'
+      ? `<p class="dopo-scelta c-lavoro" role="status">Sending reply to ${e(b.nome)}…</p>`
+      : esitoRisp.stato === 'inviata'
+        ? `<p class="dopo-scelta c-finito" role="status">Reply sent to ${e(b.nome)}${esitoRisp.quando ? ` at ${oraDi(esitoRisp.quando)}` : ''}.</p>`
+        : `<p class="dopo-scelta c-errore" role="alert">${e(esitoRisp.motivo || 'Failed to send reply.')}</p>`
+    : ''
+
+  const invioAttivo = Boolean(esitoRisp && esitoRisp.stato === 'invio')
+  const dettaglioHtml = `<div class="banco-dettaglio" data-scorre="banco-dettaglio">
+    <div class="bd-testa">
+      <div class="bd-titolo-r"><span class="bv-num">#${attivo.numero}</span><span class="stato ${ack}">${segno(ack)}${e(aLabel)}</span>${attivo.ultimaAttivita ? `<span class="muto">${e(fa(attivo.ultimaAttivita, ora))}</span>` : ''}</div>
+      <h3 class="bd-titolo">${e(attivo.titolo)}</h3>
+    </div>
+    ${statoCarica}
+    ${contesto ? `<div class="banco-contesto md-corpo">${markdownSicuro(contesto)}</div>` : !metaExtra ? `<p class="muto">No additional context on this item.</p>` : ''}
+    ${metaExtra}
+    ${filesHtml}
+    ${domandeBanco(b, attivo, dom, esiti)}
+    <div class="banco-risposta">
+      <textarea class="banco-input" data-risposta-input="${e(chiaveDet)}" data-bot-id="${e(b.id)}" data-item-num="${attivo.numero}" data-k="risposta:${e(chiaveDet)}" rows="2" placeholder="Reply to ${e(b.nome)} on #${attivo.numero}… (⌘+Enter to send)"${invioAttivo ? ' disabled' : ''}>${e(bozza)}</textarea>
+      <div class="banco-risp-piede">
+        <span class="muto">Sends to ${e(b.nome)} · item #${attivo.numero}</span>
+        <button type="button" class="tasto banco-invia" data-invia-risposta="${e(chiaveDet)}" data-bot-id="${e(b.id)}" data-item-num="${attivo.numero}" data-k="invia:${e(chiaveDet)}"${invioAttivo ? ' disabled' : ''}>${invioAttivo ? 'Sending…' : 'Send reply'}</button>
+      </div>
+      ${statoRisp}
+    </div>
+    ${storiaHtml}
+  </div>`
+
+  return `<section class="banco-bot box c-${k}${k !== 'fermo' ? ' acceso' : ''}" id="banco-bot" aria-label="${e(b.nome)} items">
+    ${testa}
+    <div class="banco-corpo">${listaHtml}${dettaglioHtml}</div>
+  </section>`
+}
+
+/** Dall'alto: il diagramma, poi il banco Items del bot selezionato, poi le schede dei bot. */
 export function panoramica(q, ora, vista = {}) {
+  const b = botAttivo(q, vista)
+  const vDiag = b ? { ...vista, botAttivoId: b.id } : vista
   return `<h2>${T.who} <small>${T.panoramica.between(q.coda.diTutti ? '' : `${e(q.coda.bot)}, `)}</small></h2>
-    ${diagramma(q, ora, vista)}
+    ${diagramma(q, ora, vDiag)}
+    ${bancoBot(q, ora, vista)}
     ${tabelle(q, ora, vista)}
-    ${!q.coda.diTutti && q.bot.some((b) => b.nome === q.coda.bot) ? '' : `<div class="coda-sola box c-quieto">${codaInBreve(q, ora)}</div>`}${menuServer(q)}`
+    ${!q.coda.diTutti && q.bot.some((x) => x.nome === q.coda.bot) ? '' : `<div class="coda-sola box c-quieto">${codaInBreve(q, ora)}</div>`}${menuServer(q)}`
 }
 
 // ---------- Flussi ----------

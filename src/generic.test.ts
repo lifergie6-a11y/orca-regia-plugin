@@ -2888,3 +2888,115 @@ test('panel SWR cache: localStorage sync first frame, api.storage fallback, and 
     }
   }
 })
+
+test('overview diagram selects a bot for the inline items workbench and renders full context safely', async () => {
+  const V = await import('../panel/viste.js')
+  const q = quadro()
+  const atlas = q.bot.find((b: any) => b.nome === 'Atlas')!
+  const html = V.panoramica(q, NOW, {
+    botScelto: atlas.id,
+    itemScelto: `${atlas.id}:12`,
+    dettagli: {
+      [`${atlas.id}:12`]: {
+        stato: 'pronto',
+        dettaglio: {
+          numero: 12,
+          uid: 'demo-12',
+          titolo: 'Rate limit decision',
+          stato: 'needs_you',
+          descrizione: 'Full description',
+          fattoQuando: 'Limit configured',
+          attesa: '',
+          contesto: '### Background\n- **Impact:** <script>alert(1)</script> blocked\n- Check `src/limit.ts`',
+          domanda: atlas.item.find((i: any) => i.numero === 12)?.domanda ?? null,
+          eventi: [
+            { id: 'e1', tipo: 'commented', chi: 'Atlas', ruolo: 'bot', testo: 'Initial report', contesto: '', files: [{ nome: 'report.md', percorso: '~/docs/report.md', tipo: 'text/markdown' }], quando: NOW - 60_000 }
+          ],
+          lettoIl: NOW
+        }
+      }
+    }
+  })
+  assert.ok(html.includes(`data-bot-items="${atlas.id}"`), 'diagram bot node selects workbench bot')
+  assert.ok(html.includes('scelto-bot'), 'selected bot node highlighted')
+  assert.ok(html.includes('id="banco-bot"'), 'inline items workbench rendered')
+  assert.ok(html.includes('<strong>Impact:</strong>'), 'markdown bold rendered')
+  assert.ok(!html.includes('<script>alert(1)</script>'), 'raw html escaped')
+  assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'), 'escaped text preserved')
+  assert.ok(html.includes('report.md'), 'attachment rendered')
+  assert.ok(html.includes('Comments &amp; history (1)') || html.includes('Comments & history (1)'), 'comment history rendered')
+  assert.ok(html.includes('data-risposta-input='), 'free-text reply box rendered')
+  assert.ok(html.includes('open chat ›'), 'open chat shortcut preserved')
+})
+
+test('queue view also shows question context alongside options', async () => {
+  const V = await import('../panel/viste.js')
+  const q = conItem([
+    {
+      ...itemDemo(9, 'Full context body'),
+      question: {
+        eventId: 'ev-ctx-9',
+        ask: {
+          context: 'Context explaining the two choices clearly.',
+          questions: [{ prompt: 'Which option?', options: [{ label: 'Option A' }, { label: 'Option B' }], recommended: 0 }]
+        }
+      }
+    }
+  ])
+  const html = V.coda(q, NOW, {})
+  assert.ok(html.includes('Context explaining the two choices clearly.'), 'context shown with options')
+  assert.ok(html.includes('Option A'), 'options still shown')
+})
+
+test('regia.itemDettaglio reads full item details and events on local and paired servers', async () => {
+  const f = dueComputer()
+  const { worker } = await monta(f, {}, { ...letti('hub') })
+  await worker.request('regia.aggiorna')
+  const resLocal = await worker.request('regia.itemDettaglio', { botId: ATLAS, numero: 12 })
+  assert.equal(resLocal.ok, true)
+  assert.equal(resLocal.dettaglio.numero, 12)
+  const resRemote = await worker.request('regia.itemDettaglio', { botId: QUILL, numero: 61 })
+  assert.equal(resRemote.ok, true)
+  assert.equal(resRemote.dettaglio.numero, 61)
+  const bad = await worker.request('regia.itemDettaglio', { botId: 'not-a-uuid', numero: 12 })
+  assert.equal(bad.ok, false)
+})
+
+test('regia.scelta with diretto:true sends directly to the item owner without requiring Send choices to', async () => {
+  const f = finte()
+  const { worker } = await monta(f, {}, {})
+  await worker.request('regia.aggiorna')
+  // Without diretto, Send choices to is off -> spento.
+  assert.deepEqual(await worker.request('regia.scelta', DODICI), { stato: 'spento' })
+  // With diretto:true from Overview workbench, sends directly to Atlas.
+  assert.equal((await worker.request('regia.scelta', { ...DODICI, diretto: true, botId: ATLAS, numero: 12 })).stato, 'inviata')
+  assert.deepEqual(f.invii[0].argomenti, ['orchestration', 'send', '--from', 'regia', '--to', `bot:${ATLAS}`, '--item', '12', '--type', 'status', '--subject', 'Regia · choice · item 12', '--body-file', '-', '--json'])
+})
+
+test('regia.rispondi sends free-text reply to item owner, handles group chat fallback and paired servers', async () => {
+  const f = finte()
+  const { worker } = await monta(f, {}, {})
+  await worker.request('regia.aggiorna')
+  assert.equal((await worker.request('regia.rispondi', { botId: ATLAS, numero: 12, testo: '   ' })).stato, 'errore')
+  const ok = await worker.request('regia.rispondi', { botId: ATLAS, numero: 12, testo: 'Please use option A and ship today.' })
+  assert.equal(ok.stato, 'inviata')
+  assert.deepEqual(f.invii[0].argomenti, ['orchestration', 'send', '--from', 'regia', '--to', `bot:${ATLAS}`, '--item', '12', '--type', 'status', '--subject', 'Regia · reply · item 12', '--body-file', '-', '--json'])
+  assert.ok(f.invii[0].ingresso.includes('Please use option A and ship today.'))
+
+  // Group chat fallback drops --item and sends to Home chat.
+  const fg = finte()
+  inUnGruppo(fg, BOTS.atlas, 12)
+  const wg = await monta(fg, {}, {})
+  await wg.worker.request('regia.aggiorna')
+  const okg = await wg.worker.request('regia.rispondi', { botId: ATLAS, numero: 12, testo: 'Go ahead.' })
+  assert.equal(okg.stato, 'inviata')
+  assert.deepEqual(fg.invii[0].argomenti, ['orchestration', 'send', '--from', 'regia', '--to', `bot:${ATLAS}`, '--type', 'status', '--subject', 'Regia · reply · item 12', '--body-file', '-', '--json'])
+
+  // Paired server routing.
+  const fp = dueComputer()
+  const wp = await monta(fp, {}, { ...letti('hub') })
+  await wp.worker.request('regia.aggiorna')
+  const okp = await wp.worker.request('regia.rispondi', { botId: QUILL, numero: 61, testo: 'Looks good on hub.' })
+  assert.equal(okp.stato, 'inviata')
+  assert.deepEqual(fp.mandate[0], ['orchestration', 'send', '--from', 'regia', '--to', `bot:${QUILL}`, '--item', '61', '--type', 'status', '--subject', 'Regia · reply · item 61', '--body-file', '-', '--environment', 'hub', '--json'])
+})

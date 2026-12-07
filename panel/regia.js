@@ -53,10 +53,12 @@ let vista = 'panoramica'
 // Della coda anche `esiti`: le scelte premute in questo pannello (copiate, in invio, non riuscite, cambiate), per
 // V.chiaveScelta; quelle già inviate le sa il worker (`quadro.scelte`). Spariscono quando la domanda cambia
 // o la voce esce dalla coda.
-const scelte = { lista: false, scelto: '', tipo: '', tutti: false, stato: '', fornitore: '', aperte: [], filtro: '', progetto: undefined, chiuse: [], prova: '', esiti: {} }
+const scelte = { lista: false, scelto: '', tipo: '', tutti: false, stato: '', fornitore: '', aperte: [], filtro: '', progetto: undefined, chiuse: [], prova: '', esiti: {}, botScelto: '', itemScelto: '', dettagli: {}, bozze: {}, risposte: {} }
 const CHIAVE_CHIUSE = 'coda.corsieChiuse'
 const CHIAVE_CACHE = 'quadro.cache'
 const CHIAVE_CACHE_LOCALE = 'regia.quadro.cache'
+const dettagliInCorso = new Set()
+let ridisegnoRimandato = false
 
 function quadroValido(x) {
   if (!x || typeof x !== 'object' || Array.isArray(x)) return false
@@ -125,6 +127,11 @@ const contiPrima = new Map()
 let timerAvviso = 0
 
 function metti(el, html, chiave) {
+  // Non interrompere la digitazione (incluso IME) mentre il cursore è nella casella di risposta libera.
+  if (chiave === 'vista' && document.activeElement instanceof Element && document.activeElement.matches('[data-risposta-input]')) {
+    ridisegnoRimandato = true
+    return
+  }
   // Ridisegna solo se cambia: uno scorrimento o un fuoco non saltano a ogni giro.
   if (ultimo[chiave] === html) return
   ultimo[chiave] = html
@@ -224,6 +231,11 @@ function disegna() {
     if (prima !== undefined && prima !== el.textContent && !fermo) el.classList.add(Number(el.textContent) > Number(prima) ? 'sale' : 'scende')
   }
   metti($('vista'), VISTE[vista](senzaGuaste(quadro), ora, { ...scelte, nati: [...mosse.nati.keys()], spenti: [...mosse.spenti.keys()], usciti: mosse.usciti, entrati: [...mosse.entrati.keys()], partiti: mosse.partiti, passati: [...mosse.passati.keys()] }), 'vista')
+  if (vista === 'panoramica') {
+    const bAtt = V.botAttivo(quadro, scelte)
+    const iAtt = V.itemAttivo(bAtt, scelte)
+    if (bAtt && iAtt) void chiediDettaglio(bAtt.id, iAtt.numero, false, iAtt.ultimaAttivita || 0)
+  }
   // La scheda della prova scelta sta sotto ogni vista: dal vivo finché gira, col registro quando è finita.
   const prova = scelte.prova ? (quadro.sandbox?.prove ?? []).find((p) => p.id === scelte.prova) : null
   if (prova) copiaProva = prova
@@ -498,6 +510,98 @@ async function scegli(d) {
   if (stato === 'cambiata') void carica('regia.aggiorna')
 }
 
+// ---------- dettaglio completo di un item e risposta diretta dal banco Overview ----------
+async function chiediDettaglio(botId, numero, forza = false, attivita = 0) {
+  const chiave = `${botId}:${numero}`
+  const gia = scelte.dettagli[chiave]
+  if (dettagliInCorso.has(chiave)) return
+  if (!forza && gia) {
+    const fresco = gia.stato === 'pronto' && Date.now() - (gia.at || 0) < 30_000 && (!attivita || (gia.attivita || 0) >= attivita)
+    const erroreRecente = gia.stato === 'errore' && Date.now() - (gia.at || 0) < 15_000
+    if (fresco || erroreRecente) return
+  }
+  dettagliInCorso.add(chiave)
+  if (!gia || forza) {
+    scelte.dettagli = { ...scelte.dettagli, [chiave]: { ...(gia || {}), stato: 'carica' } }
+    disegna()
+  }
+  let r
+  try {
+    r = await api.plugin.request('regia.itemDettaglio', { botId, numero })
+  } catch (errore) {
+    r = { ok: false, motivo: errore?.message || T.pannello.errorWord }
+  } finally {
+    dettagliInCorso.delete(chiave)
+  }
+  if (r && r.ok && r.dettaglio) {
+    scelte.dettagli = { ...scelte.dettagli, [chiave]: { stato: 'pronto', dettaglio: r.dettaglio, at: Date.now(), attivita } }
+  } else {
+    scelte.dettagli = { ...scelte.dettagli, [chiave]: { stato: 'errore', motivo: r?.motivo || 'Cannot load details.', at: Date.now() } }
+  }
+  disegna()
+}
+
+async function scegliDiretta(d) {
+  const uid = d.sceltaDiretta, botId = d.botId, numero = Number(d.itemNum), q = Number(d.q), o = Number(d.o)
+  const b = (quadro?.bot ?? []).find((x) => x.id === botId)
+  const it = b?.item?.find((x) => x.numero === numero)
+  const det = scelte.dettagli[`${botId}:${numero}`]?.dettaglio
+  const dom = (det && det.domanda) || it?.domanda
+  const quesito = dom?.evento === d.evento ? dom.domande?.[q] : undefined
+  if (!b || !it || !quesito?.opzioni?.[o]) {
+    avviso(T.pannello.questionChanged)
+    disegna()
+    return
+  }
+  const chiave = V.chiaveScelta(uid, d.evento, q, quesito.multi ? o : undefined)
+  const prima = V.esitiDi(quadro, scelte.esiti)[chiave]
+  if (prima && (prima.stato === 'invio' || prima.stato === 'inviata')) return
+  scelte.esiti = { ...scelte.esiti, [chiave]: { o, stato: 'invio' } }
+  disegna()
+  let esito
+  try {
+    esito = await api.plugin.request('regia.scelta', { item: uid, botId, numero, evento: d.evento, q, o, diretto: true }, { timeoutMs: ATTESA_SCELTA_MS })
+  } catch (errore) {
+    esito = { stato: 'errore', motivo: errore?.code === 'timeout' ? T.pannello.workerSlow : T.pannello.workerNoAnswer(errore?.code || errore?.message || T.pannello.errorWord) }
+  }
+  const stato = ['inviata', 'cambiata', 'errore'].includes(esito?.stato) ? esito.stato : 'errore'
+  scelte.esiti = { ...scelte.esiti, [chiave]: { o: stato === 'inviata' && Number.isInteger(esito.o) ? esito.o : o, stato, quando: esito?.quando, motivo: typeof esito?.motivo === 'string' ? esito.motivo : undefined } }
+  disegna()
+  if (stato === 'inviata') setTimeout(() => void chiediDettaglio(botId, numero, true), 1500)
+  else if (stato === 'cambiata') void carica('regia.aggiorna')
+}
+
+async function inviaRisposta(chiave, botId, numero) {
+  const campo = document.querySelector(`[data-risposta-input="${CSS.escape(chiave)}"]`)
+  const testo = String((campo instanceof HTMLTextAreaElement ? campo.value : scelte.bozze[chiave]) || '').trim()
+  if (!testo) {
+    avviso('Type a reply before sending.')
+    return
+  }
+  if (scelte.risposte[chiave]?.stato === 'invio') return
+  scelte.bozze = { ...scelte.bozze, [chiave]: testo }
+  scelte.risposte = { ...scelte.risposte, [chiave]: { stato: 'invio' } }
+  if (campo instanceof HTMLElement) campo.blur()
+  ridisegnoRimandato = false
+  disegna()
+  let esito
+  try {
+    esito = await api.plugin.request('regia.rispondi', { botId, numero, testo }, { timeoutMs: ATTESA_SCELTA_MS })
+  } catch (errore) {
+    esito = { stato: 'errore', motivo: errore?.code === 'timeout' ? T.pannello.workerSlow : T.pannello.workerNoAnswer(errore?.code || errore?.message || T.pannello.errorWord) }
+  }
+  if (esito?.stato === 'inviata') {
+    const { [chiave]: _, ...altreBozze } = scelte.bozze
+    scelte.bozze = altreBozze
+    scelte.risposte = { ...scelte.risposte, [chiave]: { stato: 'inviata', quando: esito.quando } }
+    disegna()
+    setTimeout(() => void chiediDettaglio(botId, numero, true), 1500)
+  } else {
+    scelte.risposte = { ...scelte.risposte, [chiave]: { stato: 'errore', motivo: esito?.motivo || 'Failed to send reply.' } }
+    disegna()
+  }
+}
+
 document.addEventListener('click', async (evento) => {
   // Il lucchetto, la stanza Sandbox, «N in sandbox» e «N blocked» aprono la scheda di quella prova; un altro
   // clic sullo stesso, o la ✕, la chiude. Viene prima di tutto: un lucchetto può stare dentro un altro tasto.
@@ -516,7 +620,7 @@ document.addEventListener('click', async (evento) => {
     if (scelte.prova) $('scheda-prova')?.scrollIntoView({ block: 'nearest', behavior: fermo ? 'auto' : 'smooth' })
     return
   }
-  const el = evento.target instanceof Element ? evento.target.closest('button, [data-apri], [data-vai], [data-vista], [data-scegli]') : null
+  const el = evento.target instanceof Element ? evento.target.closest('button, [data-apri], [data-vai], [data-vista], [data-scegli], [data-bot-items], [data-sel-item], [data-dettaglio-aggiorna], [data-scelta-diretta], [data-invia-risposta]') : null
   // Un clic fuori dal tabellone richiude il suo elenco; uno dentro (una riga, «show in Office») pure, dopo aver fatto il suo.
   const fuori = !(evento.target instanceof Element && evento.target.closest('#tabellone'))
   if ((tab.fisso || tab.sopra) && (fuori || (el && !('tab' in el.dataset)))) {
@@ -526,7 +630,23 @@ document.addEventListener('click', async (evento) => {
   if (!el) return
   const d = el.dataset
   nascondiFumetto()
-  if ('scelta' in d) {
+  if ('sceltaDiretta' in d) {
+    await scegliDiretta(d)
+  } else if ('inviaRisposta' in d) {
+    await inviaRisposta(d.inviaRisposta, d.botId, Number(d.itemNum))
+  } else if ('dettaglioAggiorna' in d) {
+    await chiediDettaglio(d.botId, Number(d.itemNum), true)
+  } else if ('botItems' in d) {
+    scelte.botScelto = d.botItems
+    scelte.itemScelto = ''
+    ridisegnoRimandato = false
+    disegna()
+    $('banco-bot')?.scrollIntoView({ block: 'nearest', behavior: fermo ? 'auto' : 'smooth' })
+  } else if ('selItem' in d) {
+    scelte.itemScelto = d.selItem
+    ridisegnoRimandato = false
+    disegna()
+  } else if ('scelta' in d) {
     await scegli(d)
   } else if ('tab' in d) {
     // Un numero del tabellone: il clic (o il tocco) apre e fissa l'elenco dei suoi agenti, un altro lo chiude.
@@ -648,8 +768,28 @@ document.addEventListener('change', async (evento) => {
   disegna()
 })
 
+document.addEventListener('input', (evento) => {
+  const el = evento.target instanceof HTMLTextAreaElement && 'rispostaInput' in evento.target.dataset ? evento.target : null
+  if (!el) return
+  scelte.bozze = { ...scelte.bozze, [el.dataset.rispostaInput]: el.value }
+})
+
+document.addEventListener('focusout', (evento) => {
+  const el = evento.target instanceof HTMLTextAreaElement && 'rispostaInput' in evento.target.dataset ? evento.target : null
+  if (!el || !ridisegnoRimandato) return
+  ridisegnoRimandato = false
+  disegna()
+})
+
 // Da tastiera: i nodi del diagramma non sono <button>, quindi Invio e Spazio li premono qui.
 document.addEventListener('keydown', (evento) => {
+  if (evento.target instanceof HTMLTextAreaElement && 'rispostaInput' in evento.target.dataset) {
+    if ((evento.metaKey || evento.ctrlKey) && evento.key === 'Enter') {
+      evento.preventDefault()
+      void inviaRisposta(evento.target.dataset.rispostaInput, evento.target.dataset.botId, Number(evento.target.dataset.itemNum))
+    }
+    return
+  }
   if (evento.key === 'Escape') {
     if (tab.fisso || tab.sopra) { chiudiTab(); disegna() }
     else if (scelte.prova) { scelte.prova = ''; disegna() }
