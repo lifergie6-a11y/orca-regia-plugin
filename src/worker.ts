@@ -10,11 +10,11 @@
 // I server Orca abbinati si leggono solo se nel menu «Paired servers» del pannello se ne sceglie uno, o tutti. Quello
 // che riguarda un bot di un server (la domanda riletta, la scelta mandata, la scheda aperta) va a quel server, o niente.
 import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
-import { CASE_BOT, comandiARotazione, dipendenzeVere, eseguibileBuono, espandi, FILE_DI_CASA, ID_BOT, leggiCliAGiri, leggiDettaglioItem, leggiFoto, leggiFotoDeiServer, leggiItem, leggiMotore, leggiRegistro, leggiSandbox, leggiSchedeDi, mandaRisposta, mandaScelta, memoriaCli, memoriaDeposito, SANDBOX, FORSE, type Dipendenze, type Presa } from './fonti'
-import { attesaNuove, botScelteDa, chatDiGruppo, chiaveScelta, DI_CHI_CHIEDE, componi, corto, destinoScelte, fotoDi, messaggioRisposta, messaggioScelta, NOME_SERVER, normaCli, normaDettaglioItem, normaDomanda, normaMotore, normaSandbox, orchestratoreTra, proveFinite, quesitiDi, richiestaScelta, schedaPer, schedeApribili, cartellaDi, scelteVive, serverLetto, serverSceltoDa, testoAvviso, voceBarra, type FotoBot, type ParteCli } from './norma'
+import { CASE_BOT, comandiARotazione, dipendenzeVere, eseguibileBuono, espandi, FILE_DI_CASA, ID_BOT, leggiCliAGiri, leggiFoto, leggiFotoDeiServer, leggiItem, leggiMotore, leggiRegistro, leggiSandbox, leggiSchedeDi, mandaScelta, memoriaCli, memoriaDeposito, SANDBOX, FORSE, type Dipendenze, type Presa } from './fonti'
+import { attesaNuove, botScelteDa, chatDiGruppo, chiaveScelta, DI_CHI_CHIEDE, componi, corto, destinoScelte, fotoDi, messaggioScelta, NOME_SERVER, normaCli, normaDomanda, normaMotore, normaSandbox, orchestratoreTra, proveFinite, quesitiDi, richiestaScelta, schedaPer, schedeApribili, cartellaDi, scelteVive, serverLetto, serverSceltoDa, testoAvviso, voceBarra, type FotoBot, type ParteCli } from './norma'
 import { EDIZIONE } from './edizione'
 import { impostazioniDa, NOME, type Impostazioni } from './opzioni'
-import type { Bersaglio, BotScelte, EsitoDettaglio, EsitoRisposta, EsitoScelta, Prova, Quadro, SceltaInviata, ServerDiBot, ServerScelto } from './protocol'
+import type { Bersaglio, BotScelte, EsitoScelta, Prova, Quadro, SceltaInviata, ServerDiBot, ServerScelto } from './protocol'
 
 /** L'id della voce nella barra di stato e quello del comando, come nel manifest. */
 const VOCE = EDIZIONE.voce ?? 'status'
@@ -587,40 +587,12 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
   async function scegli(chiesta: unknown): Promise<EsitoScelta> {
     const r = richiestaScelta(chiesta)
     if (!r) return { stato: 'errore', motivo: 'The panel sent an invalid choice: nothing was sent.' }
-    if (!r.diretto && !EDIZIONE.scelteAllaCoda && !(await caricaBotScelte())) return { stato: 'spento' }
+    if (!EDIZIONE.scelteAllaCoda && !(await caricaBotScelte())) return { stato: 'spento' }
     const imp = await leggiImpostazioni()
     const q = quadro ?? (await aggiorna())
-    const scelto = r.diretto ? { id: DI_CHI_CHIEDE, nome: '' } : await botDelleScelte(q)
+    const scelto = await botDelleScelte(q)
     if (!scelto) return { stato: 'spento' }
-    let voce = q.coda.voci.find((v) => v.uid === r.item)
-    if (!voce && r.diretto) {
-      for (const b of q.bot) {
-        if (r.botId && b.id.toLowerCase() !== r.botId.toLowerCase()) continue
-        const trovato = b.item.find((it) => (r.numero ? it.numero === r.numero : it.uid === r.item || `${b.id}:${it.uid}` === r.item))
-        if (trovato) {
-          voce = {
-            uid: r.item,
-            numero: trovato.numero,
-            titolo: trovato.titolo,
-            stato: trovato.stato,
-            domanda: trovato.domanda,
-            da: trovato.ultimaAttivita,
-            chi: '',
-            priorita: 3,
-            conPallino: false,
-            progetto: '',
-            testo: trovato.titolo,
-            scadenza: null,
-            conOra: false,
-            nato: trovato.nato ?? null,
-            oggi: false,
-            bot: b.nome,
-            ...(b.server ? { server: b.server } : {})
-          }
-          break
-        }
-      }
-    }
+    const voce = q.coda.voci.find((v) => v.uid === r.item)
     const quesito = voce?.domanda?.evento === r.evento ? voce.domanda.domande[r.q] : undefined
     if (!voce || voce.stato !== 'needs_you' || !quesito?.opzioni[r.o]) return { stato: 'cambiata', motivo: 'This question is no longer open here: nothing was sent.' }
     const chiave = chiaveScelta(voce.uid, r.evento, r.q, quesito.multi ? r.o : undefined)
@@ -631,75 +603,6 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     const invio = invia(q, imp, scelto, voce, r.q, r.o, chiave).finally(() => inVolo.delete(chiave))
     inVolo.set(chiave, invio)
     return invio
-  }
-
-  /** Legge il dettaglio completo di un item (`bot item show`) per il pannello Overview. */
-  async function dettaglioItem(chiesta: unknown): Promise<EsitoDettaglio> {
-    if (!chiesta || typeof chiesta !== 'object') return { ok: false, motivo: 'Invalid item request.' }
-    const { botId, numero } = chiesta as Record<string, unknown>
-    if (typeof botId !== 'string' || !ID_BOT.test(botId) || typeof numero !== 'number' || !Number.isInteger(numero) || numero <= 0 || numero > 999_999_999) {
-      return { ok: false, motivo: 'Invalid bot or item number.' }
-    }
-    const imp = await leggiImpostazioni()
-    const q = quadro ?? (await aggiorna())
-    const bot = q.bot.find((b) => b.id.toLowerCase() === botId.toLowerCase() && !b.soloMotore)
-    if (!bot) return { ok: false, motivo: 'Cannot find this bot among Orca\'s bots.' }
-    const delBot = computerDi(bot.server, await caricaServer())
-    if (delBot === null) return { ok: false, motivo: `This bot is on ${dettoComputer(bot.server)}, which Regia is not reading (Paired servers).` }
-    const eseguibile = eseguibileBuono(dip, imp.orca, memoria)
-    try {
-      const raw = await leggiDettaglioItem(dip, eseguibile, numero, delBot)
-      const dettaglio = normaDettaglioItem(raw.item, raw.events, dip.casa, dip.adesso())
-      if (!dettaglio) return { ok: false, motivo: `Item #${numero} was not found.` }
-      return { ok: true, dettaglio }
-    } catch (e) {
-      return { ok: false, motivo: 'Cannot read item details from Orca: ' + messaggio(e) }
-    }
-  }
-
-  /** Invia una risposta a testo libero per un item al bot che lo possiede. */
-  async function rispondi(chiesta: unknown): Promise<EsitoRisposta> {
-    if (!chiesta || typeof chiesta !== 'object') return { stato: 'errore', motivo: 'Invalid reply request.' }
-    const { botId, numero, testo } = richiestaRisposta(chiesta) ?? {}
-    if (!botId || !numero || !testo) return { stato: 'errore', motivo: 'Reply cannot be empty.' }
-    const imp = await leggiImpostazioni()
-    const q = quadro ?? (await aggiorna())
-    const bot = q.bot.find((b) => b.id.toLowerCase() === botId.toLowerCase() && !b.soloMotore)
-    if (!bot || !ID_BOT.test(bot.id)) return { stato: 'errore', motivo: 'Cannot find this bot among Orca\'s bots: nothing was sent.' }
-    const delBot = computerDi(bot.server, await caricaServer())
-    if (delBot === null) return { stato: 'errore', motivo: `This bot is on ${dettoComputer(bot.server)}, which Regia is not reading (Paired servers): nothing was sent.` }
-    const eseguibile = eseguibileBuono(dip, imp.orca, memoria)
-    let item: any
-    try {
-      item = await leggiItem(dip, eseguibile, numero, delBot)
-    } catch (e) {
-      return { stato: 'errore', motivo: 'Cannot read the item from Orca: ' + messaggio(e) + '. Nothing was sent.' }
-    }
-    if (!item) return { stato: 'errore', motivo: `Item #${numero} was not found: nothing was sent.` }
-    const proprietario = String(item?.owner?.botId ?? bot.id)
-    if (proprietario.toLowerCase() !== bot.id.toLowerCase()) {
-      return { stato: 'errore', motivo: `Item #${numero} does not belong to ${bot.nome}: nothing was sent.` }
-    }
-    const quando = dip.adesso()
-    const nellItem = !chatDiGruppo(item?.chat)
-    const m = messaggioRisposta({ numero, titolo: String(item.title ?? `#${numero}`), testo, quando })
-    if (!m) return { stato: 'errore', motivo: 'Reply cannot be empty.' }
-    const motivo = await mandaRisposta(dip, eseguibile, { bot: bot.id, numero, nellItem, server: delBot, ...m })
-    if (motivo) return { stato: 'errore', motivo }
-    orca.log(`reply sent to ${bot.nome}: item ${numero}`)
-    chiedi(true)
-    return { stato: 'inviata', quando }
-  }
-
-  function richiestaRisposta(x: unknown): { botId: string; numero: number; testo: string } | null {
-    if (!x || typeof x !== 'object') return null
-    const { botId, numero, testo } = x as Record<string, unknown>
-    if (typeof botId !== 'string' || !ID_BOT.test(botId)) return null
-    if (typeof numero !== 'number' || !Number.isInteger(numero) || numero <= 0 || numero > 999_999_999) return null
-    if (typeof testo !== 'string') return null
-    const pulito = testo.replace(/\r\n?/g, '\n').trim()
-    if (!pulito || pulito.length > 8000) return null
-    return { botId, numero, testo: pulito }
   }
 
   /** Il computer di un bot per un comando: '' questo, il nome del suo server se lo si sta leggendo, null se non ci si arriva. */
@@ -1030,8 +933,6 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     const testo = prova.registro ? await leggiRegistro(dip, prova.registro) : null
     return testo === null ? { stato: 'manca' as const, nome: prova.registro, testo: '' } : { stato: 'pronto' as const, nome: prova.registro, testo }
   })
-  orca.panels.handle('regia.itemDettaglio', (chiesta) => dettaglioItem(chiesta))
-  orca.panels.handle('regia.rispondi', (chiesta) => rispondi(chiesta))
 
   // Il comando della palette e il clic sulla voce di stato: fanno comparire la barra destra, dove
   // sta il pannello. Un plugin non può aprire direttamente il proprio pannello.

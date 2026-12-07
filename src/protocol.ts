@@ -52,42 +52,8 @@ export type ServerNelQuadro = { via: string; nome: string; letto: boolean; ok: b
 /** La scelta del menu «Paired servers», com'è nello storage del plugin: `*` (tutti) o un server. Senza: spento. */
 export type ServerScelto = { via: string; nome: string }
 
-/** Cosa chiede il pannello al worker quando si preme un'opzione: solo la voce, l'evento della domanda e due numeri. `diretto`: invia al bot che ha l'item dal pannello Overview. */
-export type RichiestaScelta = { item: string; evento: string; q: number; o: number; diretto?: boolean; botId?: string; numero?: number }
-
-/** Un allegato di un evento dell'item (`bot item show`). */
-export type DettaglioFile = { nome: string; percorso: string; tipo: string }
-
-/** Un evento rilevante della storia di un item (`commented`, `status`, ecc.). */
-export type DettaglioEvento = {
-  id: string
-  tipo: string
-  chi: string
-  ruolo: 'owner' | 'bot' | 'altro'
-  testo: string
-  contesto: string
-  files: DettaglioFile[]
-  quando: number | null
-}
-
-/** Dettaglio completo di un item letto con `bot item show`. */
-export type DettaglioItem = {
-  numero: number
-  uid: string
-  titolo: string
-  stato: string
-  descrizione: string
-  fattoQuando: string
-  attesa: string
-  contesto: string
-  domanda: Domanda | null
-  eventi: DettaglioEvento[]
-  lettoIl: number
-}
-
-export type EsitoDettaglio = { ok: true; dettaglio: DettaglioItem } | { ok: false; motivo: string }
-
-export type EsitoRisposta = { stato: 'inviata'; quando: number } | { stato: 'errore'; motivo: string }
+/** Cosa chiede il pannello al worker quando si preme un'opzione: solo la voce, l'evento della domanda e due numeri. */
+export type RichiestaScelta = { item: string; evento: string; q: number; o: number }
 
 /**
  * Com'è andata: `inviata` (anche quando era già partita prima: allora `gia`), `cambiata` (la domanda non è
@@ -468,10 +434,6 @@ declare module 'orca' {
      * dal pannello. `manca`: non è ancora stato scritto (la prova gira) o non c'è; `sconosciuta`: quell'id non è nel quadro.
      */
     'regia.registro': { input: { prova: string }; output: { stato: 'pronto' | 'manca' | 'sconosciuta'; nome: string; testo: string } }
-    /** Dettaglio completo di un item (`bot item show`), con contesto, cronologia commenti e allegati. */
-    'regia.itemDettaglio': { input: { botId: string; numero: number }; output: EsitoDettaglio }
-    /** Risposta a testo libero su un item, inviata al bot che lo possiede. */
-    'regia.rispondi': { input: { botId: string; numero: number; testo: string }; output: EsitoRisposta }
   }
   interface PluginPanelEvents {
     /** Il quadro è cambiato: il pannello lo richiede con regia.quadro. */

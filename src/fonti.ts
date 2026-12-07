@@ -21,7 +21,7 @@ import { lstat, open, readdir, readFile, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { posix, win32 } from 'node:path'
 import { botDeiServer, INIZIO_CHIAVI, soloBotDeiServer, vociDelRegistro, vociDellaTabella, type BotDiServer, type Voce } from './deposito'
-import { avatarDi, botUnici, NOME_SERVER, oggettoRisposta, oggettoScelta, serverDi, serverLetto, serverNoti, type CliGrezza, type FotoBot, type FotoSua, type ServerNoto, type StatoLetto } from './norma'
+import { avatarDi, botUnici, NOME_SERVER, oggettoScelta, serverDi, serverLetto, serverNoti, type CliGrezza, type FotoBot, type FotoSua, type ServerNoto, type StatoLetto } from './norma'
 import type { SceltaInviata } from './protocol'
 
 /** Gli unici comandi che il plugin lancia. `{bot}` è l'id di un bot preso da `bot list`: il nome può cambiare e portare un'emoji, l'id no. */
@@ -42,9 +42,7 @@ export const COMANDI = {
   // bot; `sceltaChat` nella sua chat Home, quando l'item è di un altro bot (con la coda di tutti i bot).
   // Il corpo arriva sullo standard input (`--body-file -`), mai sulla riga di comando.
   scelta: ['orchestration', 'send', '--from', EDIZIONE.mittente ?? 'regia', '--to', 'bot:{bot}', '--item', '{item}', '--type', 'status', '--subject', '{oggetto}', '--body-file', '-'],
-  ...(EDIZIONE.scelteAllaCoda ? {} : { sceltaChat: ['orchestration', 'send', '--from', EDIZIONE.mittente ?? 'regia', '--to', 'bot:{bot}', '--type', 'status', '--subject', '{oggetto}', '--body-file', '-'] }),
-  risposta: ['orchestration', 'send', '--from', EDIZIONE.mittente ?? 'regia', '--to', 'bot:{bot}', '--item', '{item}', '--type', 'status', '--subject', '{oggetto}', '--body-file', '-'],
-  rispostaChat: ['orchestration', 'send', '--from', EDIZIONE.mittente ?? 'regia', '--to', 'bot:{bot}', '--type', 'status', '--subject', '{oggetto}', '--body-file', '-']
+  ...(EDIZIONE.scelteAllaCoda ? {} : { sceltaChat: ['orchestration', 'send', '--from', EDIZIONE.mittente ?? 'regia', '--to', 'bot:{bot}', '--type', 'status', '--subject', '{oggetto}', '--body-file', '-'] })
 } as const
 export type NomeComando = keyof typeof COMANDI
 
@@ -316,12 +314,11 @@ const NUMERO_ITEM = /^[1-9][0-9]{0,8}$/
  * UUID, l'item un numero, l'oggetto è quello di `messaggioScelta` (testo fisso col numero dell'item).
  * Nient'altro entra.
  */
-export function argomentiCon(comando: 'item1' | 'scelta' | 'sceltaChat' | 'risposta' | 'rispostaChat', valori: { bot?: string; item: number; oggetto?: string; server?: string }): string[] {
+export function argomentiCon(comando: 'item1' | 'scelta' | 'sceltaChat', valori: { bot?: string; item: number; oggetto?: string; server?: string }): string[] {
   const item = String(valori.item)
   if (!NUMERO_ITEM.test(item)) throw new Error(`invalid item number for ${comando}`)
   if (comando !== 'item1' && (!valori.bot || !ID_BOT.test(valori.bot))) throw new Error(`invalid bot id for ${comando}`)
-  if ((comando === 'scelta' || comando === 'sceltaChat') && valori.oggetto !== oggettoScelta(valori.item)) throw new Error(`unexpected subject for ${comando}`)
-  if ((comando === 'risposta' || comando === 'rispostaChat') && valori.oggetto !== oggettoRisposta(valori.item)) throw new Error(`unexpected subject for ${comando}`)
+  if (comando !== 'item1' && valori.oggetto !== oggettoScelta(valori.item)) throw new Error(`unexpected subject for ${comando}`)
   const modello: readonly string[] | undefined = COMANDI[comando]
   if (!modello) throw new Error(`${comando} is not a command`)
   return [...modello.map((a) => (a === '{item}' ? item : a === 'bot:{bot}' ? `bot:${valori.bot}` : a === '{oggetto}' ? String(valori.oggetto) : a)), ...aServer(comando, valori.server), '--json']
@@ -377,13 +374,6 @@ export async function leggiItem(dip: Dipendenze, eseguibile: string, numero: num
   return dati.result?.item ?? null
 }
 
-/** Item e cronologia eventi letti adesso (`bot item show <numero>`) dal computer che lo ha. */
-export async function leggiDettaglioItem(dip: Dipendenze, eseguibile: string, numero: number, server?: string): Promise<{ item: any; events: any[] }> {
-  const dati = JSON.parse(await dip.lancia(eseguibile, argomentiCon('item1', { item: numero, server })))
-  if (!dati?.ok) throw new Error(String(dati?.error?.message ?? dati?.error?.code ?? 'response not ok'))
-  return { item: dati.result?.item ?? null, events: Array.isArray(dati.result?.events) ? dati.result.events : [] }
-}
-
 /** Come finisce il motivo di un invio che forse è arrivato lo stesso. */
 export const FORSE = 'Check the chat before trying again: the choice may have reached it.'
 
@@ -402,24 +392,6 @@ export async function mandaScelta(dip: Dipendenze, eseguibile: string, x: { bot:
   let testo: string
   try {
     testo = await dip.lanciaCon(eseguibile, argomentiCon(x.nellItem === false ? 'sceltaChat' : 'scelta', { bot: x.bot, item: x.numero, oggetto: x.oggetto, server: x.server }), x.corpo)
-  } catch (errore) {
-    const e = errore as NodeJS.ErrnoException & { killed?: boolean; signal?: string | null }
-    if (e?.killed || e?.signal) return `Orca did not answer in time. ${forse}`
-    return `${motivoCorto(e?.message ?? errore)}. Nothing was sent.`
-  }
-  try {
-    const dati = JSON.parse(testo)
-    return dati?.ok ? null : `${motivoCorto(dati?.error?.message ?? dati?.error?.code ?? 'Orca did not take it')}. Nothing was sent.`
-  } catch {
-    return `Orca answered something unreadable. ${forse}`
-  }
-}
-
-export async function mandaRisposta(dip: Dipendenze, eseguibile: string, x: { bot: string; numero: number; oggetto: string; corpo: string; nellItem?: boolean; server?: string }): Promise<string | null> {
-  const forse = FORSE
-  let testo: string
-  try {
-    testo = await dip.lanciaCon(eseguibile, argomentiCon(x.nellItem === false ? 'rispostaChat' : 'risposta', { bot: x.bot, item: x.numero, oggetto: x.oggetto, server: x.server }), x.corpo)
   } catch (errore) {
     const e = errore as NodeJS.ErrnoException & { killed?: boolean; signal?: string | null }
     if (e?.killed || e?.signal) return `Orca did not answer in time. ${forse}`
