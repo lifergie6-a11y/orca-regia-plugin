@@ -7,13 +7,37 @@ const api = globalThis.orca
 const $ = (id) => document.getElementById(id)
 const VISTE = { panoramica: V.panoramica, coda: V.coda, flussi: V.flussi, ufficio: V.ufficio, contesto: V.contesto, incroci: V.incroci }
 
-// Fermo: lo chiede il sistema («riduci movimento») oppure l'impostazione «Animations: off» del plugin, che
-// arriva col quadro e mette la classe `fermo` sulla pagina (il CSS ferma tutto anche lì).
+// Fermo: lo chiede il sistema («riduci movimento»), il pannello nascosto, oppure l'impostazione «Animations: off»
+// del plugin (default). Mette la classe `fermo` sulla pagina per congelare animazioni CSS/SVG e timer del pannello.
 const diSistema = matchMedia('(prefers-reduced-motion: reduce)').matches
-let fermo = diSistema
-function animazioni(q) {
-  fermo = diSistema || Boolean(q && q.fermo)
+const GIRO = ['/', '-', '\\', '|']
+let tic = 0
+let nascosto = Boolean(document.hidden)
+let fermo = true
+let timerDisegna = 0
+let timerOrologio = 0
+let timerGiro = 0
+document.documentElement.classList.add('fermo')
+
+function sincronizzaGiro() {
+  if (fermo || nascosto) {
+    if (timerGiro) {
+      clearInterval(timerGiro)
+      timerGiro = 0
+    }
+    return
+  }
+  if (timerGiro) return
+  timerGiro = setInterval(() => {
+    const g = GIRO[++tic % 4]
+    for (const el of document.querySelectorAll('.gira')) el.textContent = g
+  }, 140)
+}
+
+function animazioni(q = quadro) {
+  fermo = nascosto || diSistema || (q ? Boolean(q.fermo) : true)
   document.documentElement.classList.toggle('fermo', fermo)
+  sincronizzaGiro()
 }
 
 let quadro = null
@@ -619,15 +643,10 @@ document.addEventListener('focusin', (evento) => {
 document.addEventListener('focusout', nascondiFumetto)
 addEventListener('scroll', nascondiFumetto, { passive: true })
 
-api.plugin.on('regia.cambiato', () => void carica())
-// «da 4 min», «tra 15 h»: si aggiornano da soli, senza nuove letture.
-setInterval(disegna, 30_000)
-
 // Come nella prova 2: l'orologio in fondo, e il segno di chi lavora che gira (/ - \ |).
-// Con prefers-reduced-motion il segno resta fermo.
-// Il conto alla rovescia della cache scende ogni secondo; a zero la riga si ridisegna («fredda»).
-// Con prefers-reduced-motion i numeri non scorrono: si aggiornano quando si ridisegna la vista.
+// Con prefers-reduced-motion, Animations: off o pannello nascosto i timer e le animazioni restano fermi.
 const orologio = () => {
+  if (nascosto) return
   $('orol').textContent = new Date().toTimeString().slice(0, 8)
   // «aggiornato 3 s fa»: l'età dei dati scorre ogni secondo, anche tra un quadro e l'altro.
   if (quadro) metti($('fonti'), V.fonti(quadro, Date.now()), 'fonti')
@@ -641,17 +660,55 @@ const orologio = () => {
   }
   if (scaduta) disegna()
 }
-orologio()
-setInterval(orologio, 1000)
-const GIRO = ['/', '-', '\\', '|']
-let tic = 0
-{
-  setInterval(() => {
-    if (fermo) return
-    const g = GIRO[++tic % 4]
-    for (const el of document.querySelectorAll('.gira')) el.textContent = g
-  }, 140)
+
+function inviaVisibilita(visibile) {
+  return api.plugin.request('regia.visibile', { visibile }).catch(() => {})
 }
+
+function sincronizzaTimer() {
+  if (nascosto) {
+    if (timerDisegna) { clearInterval(timerDisegna); timerDisegna = 0 }
+    if (timerOrologio) { clearInterval(timerOrologio); timerOrologio = 0 }
+    sincronizzaGiro()
+    return
+  }
+  // «da 4 min», «tra 15 h»: si aggiornano da soli, senza nuove letture.
+  if (!timerDisegna) timerDisegna = setInterval(disegna, 30_000)
+  if (!timerOrologio) timerOrologio = setInterval(orologio, 1000)
+  sincronizzaGiro()
+}
+
+function sincronizzaVisibilita() {
+  const oraNascosto = Boolean(document.hidden)
+  if (oraNascosto === nascosto) return
+  nascosto = oraNascosto
+  animazioni(quadro)
+  sincronizzaTimer()
+  if (nascosto) {
+    void inviaVisibilita(false)
+    return
+  }
+  orologio()
+  void inviaVisibilita(true)
+  void carica('regia.quadro')
+}
+
+api.plugin.on('regia.cambiato', () => {
+  if (nascosto || document.hidden) return
+  void carica()
+})
+
+// Quando il pannello non è visibile (scheda cambiata, finestra minimizzata, schermo spento) entra subito in pausa.
+// window.blur da solo non mette in pausa se document.hidden è false, così il pannello resta vivo mentre si usa la chat accanto.
+document.addEventListener('visibilitychange', sincronizzaVisibilita)
+window.addEventListener('focus', sincronizzaVisibilita)
+window.addEventListener('blur', sincronizzaVisibilita)
+window.addEventListener('pagehide', () => {
+  nascosto = true
+  animazioni(quadro)
+  sincronizzaTimer()
+  void inviaVisibilita(false)
+})
 
 // Le corsie richiuse l'ultima volta.
 try {
@@ -662,4 +719,12 @@ try {
 }
 
 // Il pannello si apre sempre sulla Panoramica: il diagramma dei flussi è la prima cosa che si vede.
-await carica()
+animazioni(quadro)
+sincronizzaTimer()
+if (nascosto) {
+  void inviaVisibilita(false)
+} else {
+  orologio()
+  void inviaVisibilita(true)
+  await carica()
+}

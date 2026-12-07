@@ -43,6 +43,8 @@ export function impostaPredefinite(o: Partial<Opzioni> | null): void {
 export type Impostazioni = Opzioni & {
   /** Seconds for the slow rotation of CLI reads to go all the way round: 10 to 300. */
   secondi: number
+  /** Seconds between CLI reads when no panel is visible. 0: background CLI polling is off. */
+  sfondoSecondi: number
   avvisi: boolean
   /** Names shown dashed until a bot with that name exists. */
   botAttesi: string[]
@@ -61,17 +63,19 @@ const elenco = (v: unknown, massimo: number): string[] => [...new Set(testo(v, m
 export function impostazioniDa(s: Record<string, unknown> | null | undefined): Impostazioni {
   const g = s ?? {}
   const secondi = Number(g.refreshSeconds)
+  const sfondo = Number(g.backgroundRefreshSeconds)
   return {
     codaBot: testo(g.queueBot, 80),
     leggiTitoli: g.titleFormat !== false,
     corsie: elenco(g.laneOrder, 600),
     alias: {},
-    secondi: Number.isFinite(secondi) ? Math.min(300, Math.max(10, Math.round(secondi))) : 20,
+    secondi: Number.isFinite(secondi) ? Math.min(300, Math.max(10, Math.round(secondi))) : 60,
+    sfondoSecondi: Number.isFinite(sfondo) && sfondo > 0 ? Math.min(3600, Math.max(10, Math.round(sfondo))) : 0,
     avvisi: g.notifications !== false,
     botAttesi: elenco(g.expectedBots, 200),
     fileStato: testo(g.stateFile, 400),
     orca: testo(g.orcaCli, 400),
-    animazioni: g.animations !== 'off'
+    animazioni: g.animations === 'system'
   }
 }
 

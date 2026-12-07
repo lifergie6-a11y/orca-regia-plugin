@@ -124,7 +124,7 @@ export function fonti(q, ora) {
   const f = q.fonti
   const righe = []
   const eta = Math.max(0, Math.round((ora - q.quando) / 1000))
-  if (eta > 30) righe.push(T.fonti.notUpdating(fa(q.quando, ora)))
+  if (eta > 60) righe.push(T.fonti.notUpdating(fa(q.quando, ora)))
   if (!f.cli.ok) righe.push(f.cli.quando ? T.fonti.botsCliStale(fa(f.cli.quando, ora)) : f.motore.spento ? T.fonti.botsCliDown : T.fonti.botsCliOnlyState)
   // Un server abbinato acceso nel menu che non risponde si segnala: quello che ha resta com'era.
   if (f.cli.ok) for (const s of f.cli.server ?? []) if (s.letto && !s.ok) righe.push(T.fonti.serverSilent(s.nome))

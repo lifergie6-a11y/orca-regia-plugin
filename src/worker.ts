@@ -20,22 +20,23 @@ import type { Bersaglio, BotScelte, EsitoScelta, Prova, Quadro, SceltaInviata, S
 const VOCE = EDIZIONE.voce ?? 'status'
 const COMANDO = EDIZIONE.comando ?? 'show'
 /** Le impostazioni del manifest, per chiave. */
-const CHIAVI: readonly string[] = EDIZIONE.chiavi ?? ['queueBot', 'titleFormat', 'laneOrder', 'animations', 'refreshSeconds', 'notifications', 'expectedBots', 'stateFile', 'orcaCli']
+const CHIAVI: readonly string[] = EDIZIONE.chiavi ?? ['queueBot', 'titleFormat', 'laneOrder', 'animations', 'refreshSeconds', 'backgroundRefreshSeconds', 'notifications', 'expectedBots', 'stateFile', 'orcaCli']
 const PRIMO_GIRO_MS = 1500
 /**
- * La pausa dalla fine di un giro sulla CLI al successivo. In ogni giro ci sono sempre la coda dell'orchestratore, gli stati
- * degli agenti e la posta; il resto (item, lavori e chat degli altri bot, automazioni) va a rotazione, e
- * l'impostazione «refreshSeconds» dice in quanto tempo la rotazione fa il giro completo.
+ * La pausa dalla fine di un giro sulla CLI al successivo mentre un pannello è visibile.
+ * In ogni giro ci sono sempre la coda dell'orchestratore, gli stati degli agenti e la posta; il resto
+ * (item, lavori e chat degli altri bot, automazioni) va a rotazione, e l'impostazione «refreshSeconds»
+ * dice in quanto tempo la rotazione fa il giro completo.
  */
-export const GIRO_CLI_MS = 4000
+export const GIRO_CLI_MS = 15_000
 /**
- * Senza un pannello aperto il worker va a riposo: il giro sulla CLI parte una volta al minuto, e gli eventi di
- * Orca non ne fanno partire altri. La barra di stato e gli avvisi restano vivi, solo più lenti. Il pannello si
- * sente da quello che chiede: a ogni giro il worker lo avvisa (`regia.cambiato`) e lui rilegge il quadro.
+ * Senza un pannello visibile il worker va a riposo: di default la CLI non viene più letta (0 = spento),
+ * e gli eventi di Orca non fanno partire giri. L'impostazione «backgroundRefreshSeconds» può riattivare
+ * una lettura periodica di sfondo (es. 60 secondi) per barra di stato e avvisi.
  */
-export const GIRO_A_RIPOSO_MS = 60_000
-/** Se dall'inizio del giro prima, e ancora da così, nessun pannello ha chiesto niente, non ce n'è uno aperto. */
-const PANNELLO_VIVO_MS = 15_000
+export const GIRO_A_RIPOSO_MS = 0
+/** Se dall'inizio del giro prima, e ancora da così, nessun pannello ha chiesto niente, non ce n'è uno visibile. */
+const PANNELLO_VIVO_MS = 45_000
 /** Dopo un evento di Orca o un file che cambia si aspetta un attimo, per prenderne più d'uno insieme. */
 const DOPO_EVENTO_MS = 400
 /** Mai due giri più vicini di così, nemmeno sotto una raffica di eventi. */
@@ -66,9 +67,11 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
   let scadenza = Infinity
   let ultimoGiro = -Infinity
   let ultimoCli = -Infinity
-  // L'ultima richiesta di un pannello, e se il worker è a riposo perché nessun pannello è aperto.
+  // L'ultima richiesta di un pannello, lo stato di visibilità esplicito e se il worker è a riposo.
   let ultimoPannello = -Infinity
-  let riposo = false
+  let pannelloVisibile: boolean | null = null
+  let riposo = true
+  let sfondoMs = GIRO_A_RIPOSO_MS
   let viva = true
   // Cosa deve fare il prossimo giro: i file locali (Motore, case dei bot) si rileggono sempre, la CLI solo
   // se `cli`, e tutta insieme se `tutto` (il primo giro, e quando si preme «refresh»).
@@ -192,6 +195,7 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     inCorsoTutto = conCli && tutto
     ultimoGiro = adesso
     const imp = await leggiImpostazioni()
+    sfondoMs = imp.sfondoSecondi * 1000
     await dichiara().catch((e) => orca.log('scelte: ' + messaggio(e)))
 
     const server = await caricaServer()
@@ -629,16 +633,16 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
   function aggiorna(): Promise<Quadro> {
     if (!inCorso) {
       timer?.annulla()
+      timer = null
       scadenza = Infinity
       inCorso = giro().finally(() => {
         inCorso = null
-        // Un pannello aperto chiede il quadro a ogni giro: se nessuno ha chiesto niente da prima che questo
-        // cominciasse, si va a riposo (un giro lento non conta come pannello chiuso).
-        riposo = ultimoPannello < ultimoGiro - PANNELLO_VIVO_MS
-        // Qualcuno ha chiesto un giro mentre questo girava: parte appena si può. Altrimenti il prossimo
-        // è quello a tempo sulla CLI.
-        if (daFare.cli || daFare.ancora) programma(DOPO_EVENTO_MS)
-        else programma(traGiriCli() - (dip.adesso() - ultimoCli), true)
+        // Un pannello visibile si fa sentire esplicitamente o rilegge il quadro a ogni giro: altrimenti si va a riposo.
+        riposo = pannelloVisibile === false || ultimoPannello < ultimoGiro - PANNELLO_VIVO_MS
+        // Qualcuno ha chiesto un giro mentre questo girava (e c'è un pannello visibile): parte appena si può.
+        // Altrimenti il prossimo è quello a tempo sulla CLI, se attivo.
+        if (!riposo && (daFare.cli || daFare.ancora)) programma(DOPO_EVENTO_MS)
+        else programmaCli()
       })
     }
     return inCorso
@@ -656,29 +660,74 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     timer = dip.dopo(attesa, () => {
       timer = null
       scadenza = Infinity
-      if (conCli || dip.adesso() - ultimoCli >= traGiriCli()) daFare.cli = true
+      const pausa = traGiriCli()
+      if (conCli || (pausa > 0 && dip.adesso() - ultimoCli >= pausa)) daFare.cli = true
       void aggiorna().catch((e) => orca.log('giro: ' + messaggio(e)))
     })
   }
 
-  /** Quanto si aspetta dalla fine di un giro sulla CLI: 4 secondi con un pannello aperto, un minuto a riposo. */
-  const traGiriCli = (): number => (riposo ? GIRO_A_RIPOSO_MS : GIRO_CLI_MS)
+  /** Quanto si aspetta dalla fine di un giro sulla CLI: GIRO_CLI_MS col pannello visibile, sfondoMs a riposo (0 = spento). */
+  const traGiriCli = (): number => (riposo ? sfondoMs : GIRO_CLI_MS)
+
+  /** Prenota il prossimo giro a tempo sulla CLI; a riposo con sfondoMs 0 non prenota nulla. */
+  function programmaCli(): void {
+    const pausa = traGiriCli()
+    if (pausa <= 0) return
+    const trascorso = ultimoCli === -Infinity ? 0 : dip.adesso() - ultimoCli
+    programma(pausa - trascorso, true)
+  }
 
   /**
-   * Un pannello ha chiesto qualcosa: è aperto. Se il worker era a riposo, un giro subito. Un giro normale, non uno
-   * intero: coda, stati e posta arrivano in pochi secondi, il resto torna con la rotazione. Quello intero resta a «refresh».
+   * Un pannello visibile si è fatto sentire. Se il worker era a riposo, riparte subito (se `chiediSeRiposo`).
+   * Un giro normale, non uno intero: coda, stati e posta arrivano subito, il resto torna con la rotazione. Quello intero resta a «refresh».
    */
-  function visto(): void {
+  function visto(chiediSeRiposo = true): void {
     ultimoPannello = dip.adesso()
+    pannelloVisibile = true
     if (!riposo) return
     riposo = false
-    chiedi(true)
+    if (chiediSeRiposo) chiedi(true)
+  }
+
+  /** Il pannello comunica se è visibile (`true`) o nascosto/chiuso (`false`). */
+  function impostaVisibile(visibile: boolean): void {
+    pannelloVisibile = visibile
+    if (visibile) {
+      visto(true)
+      return
+    }
+    riposo = true
+    daFare.ancora = false
+    timer?.annulla()
+    timer = null
+    scadenza = Infinity
+    if (!inCorso) programmaCli()
+  }
+
+  /** Riallinea il polling di sfondo alle impostazioni correnti (all'avvio e quando cambiano le impostazioni). */
+  async function sincronizzaImpostazioni(avvio = false): Promise<void> {
+    const imp = await leggiImpostazioni()
+    if (!viva) return
+    sfondoMs = imp.sfondoSecondi * 1000
+    if (!riposo) {
+      if (!avvio) chiedi(true)
+      return
+    }
+    if (sfondoMs <= 0) {
+      timer?.annulla()
+      timer = null
+      scadenza = Infinity
+      return
+    }
+    if (inCorso) return
+    if (ultimoCli === -Infinity) programma(PRIMO_GIRO_MS, true)
+    else programmaCli()
   }
 
   /** Qualcosa è cambiato (un evento di Orca, un file): un giro presto, con la CLI se serve. Mai due insieme. */
   function chiedi(conCli: boolean): void {
-    // A riposo quello che vuole la CLI aspetta il giro del minuto.
-    if (conCli && riposo) return
+    // A riposo con polling di sfondo spento non parte niente; con polling di sfondo acceso la CLI aspetta il suo giro.
+    if (riposo && (conCli || sfondoMs <= 0)) return
     if (conCli) daFare.cli = true
     // Il giro in corso potrebbe aver già letto: quando finisce ne parte un altro.
     daFare.ancora = true
@@ -686,12 +735,11 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
   }
 
   /**
-   * Un evento di Orca. Il giro a tempo parte comunque entro GIRO_CLI_MS dalla fine del precedente (un minuto a
-   * riposo): un evento non ne aggiunge, o con tanti agenti al lavoro i giri tornerebbero uno dietro l'altro.
-   * Mentre un giro gira non si chiede niente, nemmeno prima che abbia cominciato a leggere.
+   * Un evento di Orca. Con un pannello visibile il giro a tempo parte comunque entro GIRO_CLI_MS dalla fine
+   * del precedente; a riposo gli eventi non fanno mai partire la CLI.
    */
   function daEvento(): void {
-    if (inCorso || dip.adesso() - ultimoCli < GIRO_CLI_MS) return
+    if (riposo || inCorso || dip.adesso() - ultimoCli < GIRO_CLI_MS) return
     chiedi(true)
   }
 
@@ -782,12 +830,17 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
   }
 
   orca.panels.handle('regia.quadro', async () => {
-    visto()
+    visto(quadro !== null)
     return quadro ?? (await aggiorna())
   })
   orca.panels.handle('regia.aggiorna', () => {
-    visto()
+    visto(false)
     return tutto()
+  })
+  orca.panels.handle('regia.visibile', (chiesta) => {
+    const visibile = Boolean(chiesta && typeof chiesta === 'object' && (chiesta as { visibile?: unknown }).visibile === true)
+    impostaVisibile(visibile)
+    return { visibile }
   })
   orca.panels.handle('regia.apri', (bersaglio) => apri(bersaglio))
   // Un'opzione premuta nella coda: la scelta va al bot dell'impostazione, se c'è. Solo da un clic nel pannello, mai da un giro.
@@ -829,7 +882,7 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
   for (const evento of ['agent.status.changed', 'workspace.changed', 'workspace.created', 'workspace.removed'] as const) {
     orca.events.on(evento, () => daEvento())
   }
-  orca.settings.onDidChange?.(() => chiedi(true))
+  orca.settings.onDidChange?.(() => void sincronizzaImpostazioni(false))
 
   ferma = () => {
     viva = false
@@ -838,8 +891,8 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     occhi.clear()
     cambi.clear()
   }
-  // Il primo giro parte poco dopo l'avvio, non dentro activate.
-  programma(PRIMO_GIRO_MS)
+  // All'avvio, senza pannelli visibili, la CLI parte solo se l'utente ha attivato il polling di sfondo.
+  void sincronizzaImpostazioni(true)
 }
 
 export default function activate(orca: OrcaWorkerApi): void {

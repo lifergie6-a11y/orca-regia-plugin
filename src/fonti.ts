@@ -455,6 +455,8 @@ export type MemoriaCli = {
   posti: Record<string, DiPosto>
   /** I server abbinati che non hanno risposto, e quando: per un minuto non gli si chiede niente. «refresh» li richiede comunque. */
   muti: Record<string, number>
+  /** Quando si è letto l'ultima volta ogni server abbinato, per non interrogarlo troppo spesso via SSH. */
+  lettoServer: Record<string, number>
   /** I server abbinati che Orca ha nominato: servono quando per un giro questo computer non risponde. */
   noti: ServerNoto[]
   /** I bot dei server abbinati come `bot list` li ha dati l'ultima volta: restano finché il loro server è lasciato fuori. */
@@ -462,7 +464,7 @@ export type MemoriaCli = {
   /** I server (per come li si chiede) lasciati fuori da `bot list` all'ultimo giro: quando tornano si richiedono subito. */
   assenti: string[]
 }
-export const memoriaCli = (): MemoriaCli => ({ buono: null, grezza: null, turno: 0, ultima: null, lista: null, sonda: null, lenti: {}, posti: {}, muti: {}, noti: [], deiServer: [], assenti: [] })
+export const memoriaCli = (): MemoriaCli => ({ buono: null, grezza: null, turno: 0, ultima: null, lista: null, sonda: null, lenti: {}, posti: {}, muti: {}, lettoServer: {}, noti: [], deiServer: [], assenti: [] })
 
 /** Un errore della CLI che parla della strada verso un server, non del comando. */
 const IRRAGGIUNGIBILE = /unreachable|unavailable|not reachable|time[d ]?[ -]?out|offline|disconnected|connect|socket|ECONN|EHOST|ENET/i
@@ -471,11 +473,13 @@ const IRRAGGIUNGIBILE = /unreachable|unavailable|not reachable|time[d ]?[ -]?out
 async function aGruppi(passi: (() => Promise<void>)[], n: number): Promise<void> {
   for (let i = 0; i < passi.length; i += n) await Promise.all(passi.slice(i, i + n).map((p) => p()))
 }
-/** Quanti comandi insieme verso i server: ognuno passa per la rete e costa più di un secondo, sei insieme poco più di due. */
-export const INSIEME_COI_SERVER = 6
+/** Quanti comandi insieme verso i server: 1 (seriale), così la CLI di Orca non lancia processi concorrenti. */
+export const INSIEME_COI_SERVER = 1
 /** I server che `bot list` non è riuscito a leggere in tempo (`unreachable`): ne lascia fuori i bot, e li nomina. */
 const lasciatiFuori = (risposta: any): string[] => (Array.isArray(risposta?.unreachable) ? risposta.unreachable.map((u: any) => String(u?.name ?? '')).filter(Boolean) : [])
 
+/** Intervallo minimo tra due letture periodiche di uno stesso server abbinato (es. via SSH). «refresh» lo legge comunque. */
+export const INTERVALLO_SERVER_MS = 30_000
 /** Per quanto un server che non ha risposto non viene richiesto: ogni giro costerebbe la scadenza intera. */
 export const RIPROVA_SERVER_MS = 60_000
 /** Quanti server abbinati si leggono, al massimo. */
@@ -653,7 +657,12 @@ export async function leggiCliAGiri(dip: Dipendenze, percorsoOrca: string, mem: 
   // Un server che `bot list` lasciava fuori e adesso ridà è tornato: non si aspetta la fine del suo minuto.
   const assenti = noti.filter((s) => fuori.includes(s.nome)).map((s) => s.via)
   if (scelta) {
-    for (const via of mem.assenti) if (!assenti.includes(via)) delete mem.muti[via]
+    for (const via of mem.assenti) {
+      if (!assenti.includes(via)) {
+        delete mem.muti[via]
+        delete mem.lettoServer[via]
+      }
+    }
     mem.assenti = assenti
   }
 
@@ -669,10 +678,25 @@ export async function leggiCliAGiri(dip: Dipendenze, percorsoOrca: string, mem: 
   const ids = bots.map((b) => String(b?.id ?? '')).filter((id) => ID_BOT.test(id) && dove.get(id) !== null)
   const perBot: CliGrezza['perBot'] = {}
   for (const id of ids) if (prima?.perBot[id]) perBot[id] = { ...prima.perBot[id] }
+  // I server abbinati già letti da meno di INTERVALLO_SERVER_MS saltano questo giro (restano gli ultimi dati); «refresh» li legge sempre.
+  const saltati = new Set(
+    [...letti].filter(
+      (via) =>
+        !opzioni.tutto &&
+        !muto(via) &&
+        !assenti.includes(via) &&
+        mem.lettoServer[via] !== undefined &&
+        adesso - mem.lettoServer[via] < INTERVALLO_SERVER_MS &&
+        !ids.some((id) => dove.get(id) === via && !perBot[id])
+    )
+  )
+  const attivi = new Set([QUI, ...[...letti].filter((via) => !saltati.has(via))])
+  const idsAttivi = ids.filter((id) => attivi.has(dove.get(id) || QUI))
+  const luoghiAttivi = luoghi.filter((l) => attivi.has(l))
   const prioritario = opzioni.prioritario && ids.includes(opzioni.prioritario) ? opzioni.prioritario : ''
   // Quando la coda è di tutti i bot (`tuttiGliItem`), gli item di ognuno sono la coda: si leggono a ogni giro.
   const inCoda = (id: string): boolean => (opzioni.tuttiGliItem ? true : id === prioritario)
-  // Un passo sa a quale posto parla: quelli per questo computer vanno in fila, quelli per i server a gruppi.
+  // Un passo sa a quale posto parla: quelli locali e quelli verso i server girano in serie, mai in parallelo tra loro.
   type Passo = { posto: string; fai: () => Promise<void> }
   // I bot di cui in questo giro si sono letti davvero gli item.
   const conItem: string[] = []
@@ -691,20 +715,27 @@ export async function leggiCliAGiri(dip: Dipendenze, percorsoOrca: string, mem: 
     }
   }
   const passo = (posto: string, cosa: keyof DiPosto): Passo => ({ posto, fai: async () => void (await diPosto(posto, cosa)) })
-  const nuovi = ids.filter((id) => !perBot[id])
+  const nuovi = idsAttivi.filter((id) => !perBot[id])
   // Sempre: la coda, gli stati, i flussi. Un bot nuovo si legge subito tutto.
-  const subito: Passo[] = [...ids.filter((id) => inCoda(id) && !nuovi.includes(id)).map((id) => diBot(id, 'item')), ...nuovi.flatMap((id) => [diBot(id, 'item'), diBot(id, 'lavori'), diBot(id, 'chat')])]
-  const resto: Passo[] = [...ids.filter((id) => !nuovi.includes(id)).flatMap((id) => [...(inCoda(id) ? [] : [diBot(id, 'item')]), diBot(id, 'lavori'), diBot(id, 'chat')]), ...luoghi.map((l) => passo(l, 'automazioni'))]
+  const subito: Passo[] = [...idsAttivi.filter((id) => inCoda(id) && !nuovi.includes(id)).map((id) => diBot(id, 'item')), ...nuovi.flatMap((id) => [diBot(id, 'item'), diBot(id, 'lavori'), diBot(id, 'chat')])]
+  const resto: Passo[] = [...idsAttivi.filter((id) => !nuovi.includes(id)).flatMap((id) => [...(inCoda(id) ? [] : [diBot(id, 'item')]), diBot(id, 'lavori'), diBot(id, 'chat')]), ...luoghiAttivi.map((l) => passo(l, 'automazioni'))]
   const quanti = tutto ? resto.length : Math.min(resto.length, Math.max(1, Math.floor(opzioni.quanti ?? 1)))
   const aTurno = Array.from({ length: quanti }, (_, i) => resto[(mem.turno + i) % resto.length])
   mem.turno = tutto ? 0 : (mem.turno + quanti) % Math.max(1, resto.length)
-  const schede: Passo[] = scelta ? [...letti].map((l) => passo(l, 'schede')) : [{ posto: QUI, fai: async () => void (qui = await diPosto(QUI, 'schede')) }]
-  const passi = [...subito, ...aTurno, ...schede, ...luoghi.map((l) => passo(l, 'posta')), ...luoghi.map((l) => passo(l, 'operai'))]
+  const schede: Passo[] = scelta ? [...letti].filter((l) => attivi.has(l)).map((l) => passo(l, 'schede')) : [{ posto: QUI, fai: async () => void (qui = await diPosto(QUI, 'schede')) }]
+  const passi = [...subito, ...aTurno, ...schede, ...luoghiAttivi.map((l) => passo(l, 'posta')), ...luoghiAttivi.map((l) => passo(l, 'operai'))]
   const per = (remoti: boolean) => passi.filter((p) => Boolean(p.posto) === remoti).map((p) => p.fai)
-  await Promise.all([aGruppi(per(false), 1), aGruppi(per(true), INSIEME_COI_SERVER)])
+  await aGruppi(per(false), 1)
+  await aGruppi(per(true), INSIEME_COI_SERVER)
   if (!scelta) noti = serverNoti(bots, qui, mem.noti)
   // Un server che ha risposto a tutto quello che gli è stato chiesto in questo giro non è più muto.
-  for (const via of risposto) if (!muti.has(via)) delete mem.muti[via]
+  for (const via of risposto) {
+    if (!muti.has(via)) {
+      delete mem.muti[via]
+      mem.lettoServer[via] = dip.adesso()
+    }
+  }
+  for (const via of muti) delete mem.lettoServer[via]
 
   const insieme = (cosa: keyof DiPosto): any[] => luoghi.flatMap((l) => tieni(l)[cosa])
   // La posta di più posti si rimette in ordine di tempo, la più nuova in cima, com'è quella di uno solo.

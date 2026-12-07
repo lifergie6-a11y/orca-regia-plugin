@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "regia",
   "name": "Regia",
-  "version": "0.9.2",
+  "version": "0.9.2-power.1",
   "description": "A control room for your Orca bots: what waits on you, the queue, who works on what and how work flows from bots to pull requests. An optional state file adds context window use. Read-only, unless you pick a bot to receive the answers you click. Paired Orca servers stay off until you turn them on.",
   "author": {
     "name": "cryptosecco"
@@ -127,9 +127,9 @@
       {
         "key": "animations",
         "title": "Animations",
-        "description": "“Follow the system” stops the animations when your system asks to reduce motion. “Off” stops them always.",
+        "description": "“Off” (default) stops all animations to save power. “Follow the system” enables animations unless your system asks to reduce motion.",
         "type": "string",
-        "default": "system",
+        "default": "off",
         "enum": [
           "system",
           "off"
@@ -149,11 +149,20 @@
       {
         "key": "refreshSeconds",
         "title": "Slow refresh, in seconds",
-        "description": "While the panel is open, the queue, agent states and messages are re-read 4 seconds after the previous read ends. Everything else (other items, workers, chats, automations) is re-read in turns, and this is about how long a full turn takes, between 10 and 300. With no panel open the CLI is read once a minute.",
+        "description": "While the panel is visible, the queue, agent states and messages are re-read 15 seconds after the previous read ends. Everything else (other items, workers, chats, automations) is re-read in turns, and this is about how long a full turn takes, between 10 and 300.",
         "type": "integer",
-        "default": 20,
+        "default": 60,
         "minimum": 10,
         "maximum": 300
+      },
+      {
+        "key": "backgroundRefreshSeconds",
+        "title": "Background refresh, in seconds (0 = off)",
+        "description": "When no Regia panel is visible, CLI polling is off by default (0). Set a value between 10 and 3600 (for example 60) to keep updating the status bar and notifications in the background.",
+        "type": "integer",
+        "default": 0,
+        "minimum": 0,
+        "maximum": 3600
       },
       {
         "key": "expectedBots",

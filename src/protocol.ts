@@ -423,6 +423,8 @@ declare module 'orca' {
     'regia.quadro': { output: Quadro }
     /** Rilegge adesso tutte le fonti (senza sovrapporsi a un giro in corso). */
     'regia.aggiorna': { output: Quadro }
+    /** Comunica al worker se il pannello è visibile (true) o nascosto/chiuso (false). */
+    'regia.visibile': { input: { visibile: boolean }; output: { visibile: boolean } }
     /** Porta Orca su una scheda o su un terminale. Non scrive niente. */
     'regia.apri': { input: Bersaglio; output: { aperto: boolean; come?: 'terminale' | 'scheda'; motivo?: string } }
     /** L'immagine caricata di un bot (per id), tra quelle già lette dalle case dei bot. Null: non ne ha. */

@@ -4,7 +4,7 @@
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import { BOTS, HOME, demoCli, demoHomes, demoSandbox, demoState } from '../demo/demo.mjs'
-import { argomentiDi, cliDiLinux, cliDiWindows, COMANDI, envPerLaCli, eseguibileBuono, eseguibiliCli, leggiCliAGiri, leggiMascotta, leggiSandbox, mascotteOrca, memoriaCli, ORCA_APP, RIPROVA_BOT_MS, RIPROVA_SERVER_MS, type Dipendenze, type Posto } from './fonti'
+import { argomentiDi, cliDiLinux, cliDiWindows, COMANDI, envPerLaCli, eseguibileBuono, eseguibiliCli, INSIEME_COI_SERVER, INTERVALLO_SERVER_MS, leggiCliAGiri, leggiMascotta, leggiSandbox, mascotteOrca, memoriaCli, ORCA_APP, RIPROVA_BOT_MS, RIPROVA_SERVER_MS, type Dipendenze, type Posto } from './fonti'
 import { componi, componiCoda, leggiTitolo, normaCli, normaMotore, normaSandbox, offertaCreaBot, orchestratoreTra, ordinaProgetti, proveFinite, serverDi, testoAvviso, voceBarra } from './norma'
 import { impostazioniDa, NEUTRE, NOME, type Opzioni } from './opzioni'
 import { avvia, deactivate, GIRO_A_RIPOSO_MS, GIRO_CLI_MS } from './worker'
@@ -136,25 +136,29 @@ test('the status bar and the notifications carry the plugin\'s name and no one e
 
 test('settings: the defaults assume nothing, and odd values fall back to them', () => {
   const d = impostazioniDa({})
-  assert.deepEqual(d, { codaBot: '', leggiTitoli: true, corsie: [], alias: {}, secondi: 20, avvisi: true, botAttesi: [], fileStato: '', orca: '', animazioni: true })
+  assert.deepEqual(d, { codaBot: '', leggiTitoli: true, corsie: [], alias: {}, secondi: 60, sfondoSecondi: 0, avvisi: true, botAttesi: [], fileStato: '', orca: '', animazioni: false })
   assert.deepEqual(impostazioniDa(null), d)
-  const s = impostazioniDa({ queueBot: '  Atlas ', titleFormat: false, laneOrder: 'Web, API ,Web,, ', animations: 'off', refreshSeconds: 5, notifications: false, expectedBots: 'Quill', stateFile: ' ~/state.json ', orcaCli: '/opt/orca' })
-  assert.deepEqual(s, { codaBot: 'Atlas', leggiTitoli: false, corsie: ['Web', 'API'], alias: {}, secondi: 10, avvisi: false, botAttesi: ['Quill'], fileStato: '~/state.json', orca: '/opt/orca', animazioni: false })
+  const s = impostazioniDa({ queueBot: '  Atlas ', titleFormat: false, laneOrder: 'Web, API ,Web,, ', animations: 'system', refreshSeconds: 5, backgroundRefreshSeconds: 60, notifications: false, expectedBots: 'Quill', stateFile: ' ~/state.json ', orcaCli: '/opt/orca' })
+  assert.deepEqual(s, { codaBot: 'Atlas', leggiTitoli: false, corsie: ['Web', 'API'], alias: {}, secondi: 10, sfondoSecondi: 60, avvisi: false, botAttesi: ['Quill'], fileStato: '~/state.json', orca: '/opt/orca', animazioni: true })
   assert.equal(impostazioniDa({ refreshSeconds: 9999 }).secondi, 300)
-  assert.equal(impostazioniDa({ refreshSeconds: 'soon', queueBot: 7, laneOrder: null }).secondi, 20)
+  assert.equal(impostazioniDa({ refreshSeconds: 'soon', queueBot: 7, laneOrder: null }).secondi, 60)
+  assert.equal(impostazioniDa({ backgroundRefreshSeconds: 0 }).sfondoSecondi, 0)
+  assert.equal(impostazioniDa({ backgroundRefreshSeconds: -5 }).sfondoSecondi, 0)
+  assert.equal(impostazioniDa({ backgroundRefreshSeconds: 3 }).sfondoSecondi, 10)
+  assert.equal(impostazioniDa({ backgroundRefreshSeconds: 99999 }).sfondoSecondi, 3600)
   assert.equal(impostazioniDa({ queueBot: 7 }).codaBot, '')
   assert.equal(impostazioniDa({ queueBot: 'x'.repeat(500) }).codaBot.length, 80)
 })
 
 // ---------- the worker, on a stand-in Orca and stand-in files ----------
 
-type Finte = { cli: Record<string, unknown>; dip: Dipendenze; lanci: string[][]; letti: string[]; guardati: string[]; timer: { ms: number; fn: () => void }[]; elencati: string[]; byte: string[]; invii: { argomenti: string[]; ingresso: string }[] }
+type Finte = { cli: Record<string, unknown>; dip: Dipendenze; lanci: string[][]; letti: string[]; guardati: string[]; timer: { ms: number; fn: () => void; annullato: boolean }[]; elencati: string[]; byte: string[]; invii: { argomenti: string[]; ingresso: string }[] }
 const SB = HOME + '/orca/sandbox'
 /** `sandbox`: files under ~/orca/sandbox by relative path (`attive/<id>.json`, `registri/<name>.log`); without it there is no sandbox. */
 function finte(file: Record<string, string> = {}, sandbox?: Record<string, string>): Finte {
   const cli = demoCli(NOW) as Record<string, unknown>
   const homes = demoHomes() as Record<string, unknown>
-  const lanci: string[][] = [], letti: string[] = [], guardati: string[] = [], timer: { ms: number; fn: () => void }[] = [], elencati: string[] = [], byte: string[] = []
+  const lanci: string[][] = [], letti: string[] = [], guardati: string[] = [], timer: { ms: number; fn: () => void; annullato: boolean }[] = [], elencati: string[] = [], byte: string[] = []
   // The only commands that write (a choice sent to the bot of the «Send choices to» menu): arguments and standard input.
   const invii: { argomenti: string[]; ingresso: string }[] = []
   // `bot item show <n>`: the item as the demo lists it, with its owner, as Orca gives it.
@@ -213,8 +217,9 @@ function finte(file: Record<string, string> = {}, sandbox?: Record<string, strin
       return new TextEncoder().encode(s)
     },
     dopo: (ms, fn) => {
-      timer.push({ ms, fn })
-      return { annulla() {} }
+      const voce = { ms, fn, annullato: false }
+      timer.push(voce)
+      return { annulla() { voce.annullato = true } }
     },
     osserva: (cartella) => {
       guardati.push(cartella)
@@ -834,7 +839,7 @@ test('worker, nothing configured: a full picture, no state file looked for, read
   assert.equal(q.fonti.cli.ok, true)
   assert.deepEqual(q.bot.map((b: { nome: string }) => b.nome), ['Atlas', 'Echo', 'Pixel', 'Nova', 'Sage', 'Bolt'])
   assert.equal(q.coda.diTutti, true)
-  assert.equal(q.fermo, false)
+  assert.equal(q.fermo, true)
   // The optional state file is off: not an error, and nothing outside the bot homes is read or watched.
   assert.deepEqual([q.fonti.motore.spento, q.fonti.motore.ok, q.fonti.motore.errore], [true, false, null])
   assert.ok(f.letti.every((p) => /\/\.orca\/bots\/[a-z]+\/bot\.json$/.test(p)), f.letti.join())
@@ -853,51 +858,113 @@ test('worker, nothing configured: a full picture, no state file looked for, read
   assert.deepEqual(worker.refusals, [])
 })
 
-test('worker, with settings: the chosen bot holds the queue, animations off reaches the panel', async () => {
+test('worker, with settings: the chosen bot holds the queue, animations setting reaches the panel', async () => {
   const f = finte()
-  const { worker } = await monta(f, { queueBot: '👑 atlas', animations: 'off', expectedBots: 'Quill, Atlas', laneOrder: 'Orbit API' })
+  const { worker } = await monta(f, { queueBot: '👑 atlas', animations: 'system', expectedBots: 'Quill, Atlas', laneOrder: 'Orbit API' })
   const q = await worker.request('regia.aggiorna')
   assert.deepEqual([q.coda.diTutti, q.coda.bot, q.coda.presente], [false, 'Atlas', true])
   assert.equal(q.coda.progetti[0], 'Orbit API')
-  assert.equal(q.fermo, true)
+  assert.equal(q.fermo, false)
   // A bot that exists is not "not there yet".
   assert.deepEqual(q.botInArrivo, ['Quill'])
 })
 
-test('worker: with no panel open the CLI is read once a minute and events add no reads; a panel that opens gets a read at once', async () => {
+test('worker: with no visible panel and default settings, zero CLI polls run even after 60s or Orca events', async () => {
+  const f = finte()
+  let ora = NOW
+  f.dip.adesso = () => ora
+  const { worker } = await monta(f)
+  await new Promise((r) => setTimeout(r, 40))
+  // Startup with no visible panel and backgroundRefreshSeconds=0: zero CLI calls, zero timers.
+  assert.equal(GIRO_A_RIPOSO_MS, 0)
+  assert.equal(GIRO_CLI_MS, 15_000)
+  assert.equal(f.lanci.length, 0)
+  assert.equal(f.timer.filter((t) => !t.annullato).length, 0)
+  // 60+ seconds pass and Orca events fire: still 0 CLI calls and 0 timers.
+  for (const dopo of [5000, 60_000, 120_000]) {
+    ora += dopo
+    await worker.emit('agent.status.changed', { workspaceId: null, paneKey: 'p1', state: 'waiting', receivedAt: ora })
+    await new Promise((r) => setTimeout(r, 20))
+  }
+  assert.equal(f.lanci.length, 0)
+  assert.equal(f.timer.filter((t) => !t.annullato).length, 0)
+})
+
+test('worker: panel visibility protocol stops polling on hide and refreshes immediately on show', async () => {
   const f = finte()
   let ora = NOW
   f.dip.adesso = () => ora
   const { worker } = await monta(f)
   const aTempo = async () => {
-    f.timer.at(-1)!.fn()
+    const attivoTimer = f.timer.filter((t) => !t.annullato).at(-1)
+    assert.ok(attivoTimer, 'expected an active timer')
+    attivoTimer.annullato = true
+    attivoTimer.fn()
     await new Promise((r) => setTimeout(r, 40))
   }
-  // The first round, with nobody looking: everything is read, then the worker rests for a minute.
+  // Panel opens visibly and fetches the initial picture.
+  assert.deepEqual(await worker.request('regia.visibile', { visibile: true }), { visibile: true })
+  assert.ok(await worker.request('regia.quadro'))
+  const primo = f.lanci.length
+  assert.ok(primo > 0)
+  assert.equal(f.timer.filter((t) => !t.annullato).at(-1)!.ms, GIRO_CLI_MS)
+  // Panel hides (tab switched / minimized / lid closed): active timer is cancelled, zero background timers remain.
+  ora += 5000
+  assert.deepEqual(await worker.request('regia.visibile', { visibile: false }), { visibile: false })
+  assert.equal(f.timer.filter((t) => !t.annullato).length, 0)
+  // 90 seconds pass with Orca events while hidden: 0 CLI calls.
+  ora += 90_000
+  await worker.emit('agent.status.changed', { workspaceId: null, paneKey: 'p1', state: 'working', receivedAt: ora })
+  await new Promise((r) => setTimeout(r, 40))
+  assert.equal(f.lanci.length, primo)
+  assert.equal(f.timer.filter((t) => !t.annullato).length, 0)
+  // Panel becomes visible again: immediately schedules a refresh (< GIRO_CLI_MS), runs it, then resumes GIRO_CLI_MS.
+  ora += 5000
+  assert.deepEqual(await worker.request('regia.visibile', { visibile: true }), { visibile: true })
+  const sveglia = f.timer.filter((t) => !t.annullato).at(-1)!
+  assert.ok(sveglia && sveglia.ms < GIRO_CLI_MS, String(sveglia?.ms))
+  await aTempo()
+  assert.ok(f.lanci.length > primo)
+  assert.equal(f.timer.filter((t) => !t.annullato).at(-1)!.ms, GIRO_CLI_MS)
+})
+
+test('worker: optional backgroundRefreshSeconds enables periodic background polling while ignoring Orca events', async () => {
+  const f = finte()
+  let ora = NOW
+  f.dip.adesso = () => ora
+  const { worker } = await monta(f, { backgroundRefreshSeconds: 60 })
+  await new Promise((r) => setTimeout(r, 40))
+  const aTempo = async () => {
+    const attivoTimer = f.timer.filter((t) => !t.annullato).at(-1)!
+    attivoTimer.annullato = true
+    attivoTimer.fn()
+    await new Promise((r) => setTimeout(r, 40))
+  }
+  // Initial round runs, then worker rests for 60s.
   await aTempo()
   const intero = f.lanci.length
   assert.ok(intero > 0)
-  assert.equal(f.timer.at(-1)!.ms, GIRO_A_RIPOSO_MS)
-  // An agent changes status while resting: nothing is launched, nothing is booked sooner.
+  assert.equal(f.timer.filter((t) => !t.annullato).at(-1)!.ms, 60_000)
+  // Orca event while resting adds nothing.
   ora += 5000
   await worker.emit('agent.status.changed', { workspaceId: null, paneKey: 'p1', state: 'waiting', receivedAt: ora })
   await new Promise((r) => setTimeout(r, 40))
   assert.equal(f.lanci.length, intero)
-  assert.equal(f.timer.at(-1)!.ms, GIRO_A_RIPOSO_MS)
-  // A minute after the last read the timed round reads the CLI, and the next one is a minute away again.
-  ora += GIRO_A_RIPOSO_MS - 5000
+  assert.equal(f.timer.filter((t) => !t.annullato).at(-1)!.ms, 60_000)
+  // 60 seconds later the background round runs.
+  ora += 55_000
   await aTempo()
   const riposo = f.lanci.length - intero
   assert.ok(riposo > 0 && riposo < intero, String(riposo))
-  assert.equal(f.timer.at(-1)!.ms, GIRO_A_RIPOSO_MS)
-  // The panel opens: it gets the picture it asked for, a normal round follows at once, then a round every 4 seconds.
+  assert.equal(f.timer.filter((t) => !t.annullato).at(-1)!.ms, 60_000)
+  // Panel opens: wakes up immediately, then polls every GIRO_CLI_MS.
   ora += 10_000
   assert.ok(await worker.request('regia.quadro'))
-  assert.ok(f.timer.at(-1)!.ms < GIRO_CLI_MS)
+  assert.ok(f.timer.filter((t) => !t.annullato).at(-1)!.ms < GIRO_CLI_MS)
   const prima = f.lanci.length
   await aTempo()
   assert.ok(f.lanci.length - prima > 0 && f.lanci.length - prima < intero, String(f.lanci.length - prima))
-  assert.equal(f.timer.at(-1)!.ms, GIRO_CLI_MS)
+  assert.equal(f.timer.filter((t) => !t.annullato).at(-1)!.ms, GIRO_CLI_MS)
 })
 
 test('worker: the pause runs from the end of a slow round, and an Orca event adds no round of its own', async () => {
@@ -1145,12 +1212,12 @@ test('a silent paired server is said, this computer still shows, and it is not a
   const prima = await giro({ tutto: true })
   assert.deepEqual(prima.server!.map((s) => [s.via, s.ok, s.intero]), [['hub', true, true]])
   const quanti = alServer(f).length
-  // It stops answering: one group of commands finds it silent, the rest of the round does not try.
+  // It stops answering: once the remote throttle interval passes, one command finds it silent and the rest of the round does not try.
   f.stato.muto = true
-  ora += 4000
+  ora += INTERVALLO_SERVER_MS
   const muta = await giro()
   const persi = alServer(f).length - quanti
-  assert.ok(persi >= 1 && persi <= 6, String(persi))
+  assert.equal(persi, 1, String(persi))
   assert.deepEqual(muta.server!.map((s) => [s.ok, s.intero]), [[false, false]])
   // What it had stays as it was last read, and this computer's own workspace is there.
   assert.equal(muta.schede.length, prima.schede.length)
@@ -1170,14 +1237,61 @@ test('a silent paired server is said, this computer still shows, and it is not a
   ora += 4000
   await giro()
   assert.equal(alServer(f).length, poi)
-  // Refresh asks it anyway; it is back, and it is read at every round again.
+  // Refresh asks it anyway; it is back, and once the remote interval passes it is read again.
   f.stato.muto = false
   ora += 4000
   const tornata = await giro({ tutto: true })
   assert.deepEqual(tornata.server!.map((s) => [s.ok, s.intero]), [[true, true]])
-  ora += 4000
+  ora += INTERVALLO_SERVER_MS
   await giro()
   assert.ok(alServer(f).length > poi + 5)
+})
+
+test('CLI commands run strictly serially (local and paired server never overlap), and paired servers obey the 30s throttle', async () => {
+  assert.equal(INSIEME_COI_SERVER, 1)
+  assert.equal(INTERVALLO_SERVER_MS, 30_000)
+  const f = dueComputer()
+  let ora = NOW
+  f.dip.adesso = () => ora
+  let inVolo = 0
+  let maxInVolo = 0
+  const lancia = f.dip.lancia
+  f.dip.lancia = async (eseguibile, argomenti, scadenza) => {
+    inVolo++
+    if (inVolo > maxInVolo) maxInVolo = inVolo
+    await new Promise((r) => setTimeout(r, 2))
+    try {
+      return await lancia(eseguibile, argomenti, scadenza)
+    } finally {
+      inVolo--
+    }
+  }
+  const mem = memoriaCli()
+  const giro = (opzioni: Record<string, unknown> = {}) => leggiCliAGiri(f.dip, '', mem, { tuttiGliItem: true, quanti: 99, server: 'hub', ...opzioni })
+  // Full round reads both local and paired server strictly one subprocess at a time.
+  const uno = await giro({ tutto: true })
+  assert.equal(maxInVolo, 1)
+  assert.deepEqual(uno.server!.map((s) => [s.via, s.ok]), [['hub', true]])
+  const dopoUno = alServer(f).length
+  assert.ok(dopoUno > 0)
+  // 15s later (< 30s): local CLI reads, paired server is skipped (0 SSH calls), cached server data & ok stay intact.
+  ora += GIRO_CLI_MS
+  const due = await giro()
+  assert.equal(maxInVolo, 1)
+  assert.equal(alServer(f).length, dopoUno)
+  assert.deepEqual(due.server!.map((s) => [s.via, s.ok]), [['hub', true]])
+  assert.ok(due.perBot[QUILL]?.item)
+  // Another 15s later (total 30s >= INTERVALLO_SERVER_MS): paired server is polled again, still serially.
+  ora += GIRO_CLI_MS
+  await giro()
+  assert.equal(maxInVolo, 1)
+  assert.ok(alServer(f).length > dopoUno)
+  // Manual refresh (`tutto: true`) bypasses the 30s throttle immediately.
+  const primaRefresh = alServer(f).length
+  ora += 1000
+  await giro({ tutto: true })
+  assert.equal(maxInVolo, 1)
+  assert.ok(alServer(f).length > primaRefresh)
 })
 
 test('worker, a paired server that does not answer is named in the header', async () => {
@@ -1392,10 +1506,10 @@ test('a server that stops answering keeps its bots and their queue on screen, ma
   assert.equal(host.callsOf('notifications.show').length, 0)
   // A server that Orca still lists but whose commands hang is left alone for its minute, as before.
   f.stato.muto = true
-  ora += 5000
+  ora += INTERVALLO_SERVER_MS
   await giroATempo(f, worker)
   const persi = alServer(f).length
-  ora += 5000
+  ora += INTERVALLO_SERVER_MS
   assert.ok(viste(await giroATempo(f, worker)).includes('not updated'))
   assert.equal(alServer(f).length, persi)
 })
@@ -2076,14 +2190,14 @@ const DODICI = { item: `${ATLAS}:demo-12`, evento: 'ev-12', q: 0, o: 1 }
 /** The «Send choices to» menu set to a bot, as the plugin's storage keeps it. */
 const scelto = (b: { id: string; name: string }) => ({ 'scelte.bot': { id: b.id, nome: b.name } })
 
-test('the manifest adds nothing to what 0.8.4 contributed: same capabilities, execution, settings, commands, panels, events', async () => {
-  // The bot that receives choices is picked in the panel and kept in the plugin's storage, not in a setting:
-  // a new setting would count as more access, and Orca would ask everyone to approve the update again.
+test('the manifest keeps the same capabilities, execution, commands, panels and events, plus backgroundRefreshSeconds', async () => {
   const { readFileSync } = await import('node:fs')
   const m = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8'))
   assert.equal(m.execution, 'trusted-worker')
   assert.deepEqual(m.capabilities.map((c: { kind: string }) => c.kind).sort(), ['agent:read', 'notifications:show', 'settings:own', 'storage:own', 'workspace:read', 'workspace:write'])
-  assert.deepEqual(m.contributes.settings.map((x: { key: string }) => x.key), ['queueBot', 'titleFormat', 'laneOrder', 'animations', 'notifications', 'refreshSeconds', 'expectedBots', 'stateFile', 'orcaCli'])
+  assert.deepEqual(m.contributes.settings.map((x: { key: string }) => x.key), ['queueBot', 'titleFormat', 'laneOrder', 'animations', 'notifications', 'refreshSeconds', 'backgroundRefreshSeconds', 'expectedBots', 'stateFile', 'orcaCli'])
+  assert.equal(m.contributes.settings.find((x: { key: string }) => x.key === 'animations').default, 'off')
+  assert.equal(m.contributes.settings.find((x: { key: string }) => x.key === 'backgroundRefreshSeconds').default, 0)
   assert.deepEqual(Object.keys(m.contributes).sort(), ['commands', 'events', 'panels', 'settings', 'statusBarItems'])
 })
 
