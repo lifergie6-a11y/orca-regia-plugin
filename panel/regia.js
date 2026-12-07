@@ -642,6 +642,7 @@ document.addEventListener('click', async (evento) => {
     ridisegnoRimandato = false
     disegna()
     $('banco-bot')?.scrollIntoView({ block: 'nearest', behavior: fermo ? 'auto' : 'smooth' })
+    if (d.apri) await apriInOrca(d)
   } else if ('selItem' in d) {
     scelte.itemScelto = d.selItem
     ridisegnoRimandato = false

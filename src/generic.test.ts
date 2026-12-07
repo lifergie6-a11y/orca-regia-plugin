@@ -2918,6 +2918,7 @@ test('overview diagram selects a bot for the inline items workbench and renders 
     }
   })
   assert.ok(html.includes(`data-bot-items="${atlas.id}"`), 'diagram bot node selects workbench bot')
+  assert.ok(html.includes(`data-bot-items="${atlas.id}" data-apri="`), 'diagram bot node also opens bot chat in Orca')
   assert.ok(html.includes('scelto-bot'), 'selected bot node highlighted')
   assert.ok(html.includes('id="banco-bot"'), 'inline items workbench rendered')
   assert.ok(html.includes('<strong>Impact:</strong>'), 'markdown bold rendered')

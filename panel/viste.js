@@ -799,8 +799,9 @@ function disegno(f, largo, vista = {}) {
   const [xt, wt] = m.tu, [xh, wh] = m.lead, [xu, wu] = m.uff
   const yTu = Y.tu + A.tu / 2, yLead = Y.lead - A.lead / 2, yLeadGiu = Y.lead + A.lead / 2
   const botAttivoId = vista.botAttivoId || ''
-  const chatLead = o ? (o.snodo ? azVai('coda') : ` data-bot-items="${e(o.id)}"`) : ''
-  const clicChat = (b) => (b.snodo ? T.hover.queueView : 'Click to inspect this bot\'s items below')
+  const apriSolo = (chat) => (chat && (chat.percorso || chat.terminale) ? ` data-apri="${bersaglio(chat)}"` : '')
+  const chatLead = o ? (o.snodo ? azVai('coda') : ` data-bot-items="${e(o.id)}"${apriSolo(o.chat)}`) : ''
+  const clicChat = (b) => (b.snodo ? T.hover.queueView : b.chat ? `Click to open ${b.nome} in Orca and inspect its items below` : 'Click to inspect this bot\'s items below')
   const codaDice = o ? [T.hover.toYou(o.nome), T.hover.tasksWaitingAnswer(plurale(o.aspettano, ...T.n.taskIs)), T.hover.inQueueOverall(o.inCoda), T.hover.queueView] : []
   if (o && o.aspettano) {
     const vaiCoda = azVai('coda') + info(codaDice)
@@ -859,8 +860,8 @@ function disegno(f, largo, vista = {}) {
     const { r } = posto(i), x = xb[i], su = cima[r]
     // Dal centro parte un filo per ogni bot della prima riga e uno per ogni canale.
     const xa = xh + (mete.indexOf(arrivo[i]) - (mete.length - 1) / 2) * Math.min(26, (wh - 30) / Math.max(mete.length, 1))
-    const seleziona = b.previsto ? '' : ` data-bot-items="${e(b.id)}"`
-    const clicBot = b.previsto ? '' : 'Click to inspect this bot\'s items below'
+    const seleziona = b.previsto ? '' : ` data-bot-items="${e(b.id)}"${apriSolo(b.chat)}`
+    const clicBot = b.previsto ? '' : b.chat ? `Click to open ${b.nome} in Orca and inspect its items below` : 'Click to inspect this bot\'s items below'
     const filo = seleziona + info(`${f.lead} ↔ ${b.nome}`, b.previsto ? T.hover.comingSoonNotBot : f.diTutti ? T.hover.openInQueue(plurale(b.aperti, ...T.n.openItem)) : T.hover.today(messaggi(b.msg)), b.vivo ? T.hover.active15 : '', clicBot)
     const via = r ? `M${xa} ${yLeadGiu} L${arrivo[i]} ${cima[0] - 12} V${su - 9} H${x} V${su - 2}` : `M${xa} ${yLeadGiu} L${x} ${su - 2}`
     // I fili accesi si disegnano dopo, sopra quelli fermi che fanno la stessa strada.
