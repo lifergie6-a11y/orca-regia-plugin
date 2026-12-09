@@ -7,41 +7,20 @@ const api = globalThis.orca
 const $ = (id) => document.getElementById(id)
 const VISTE = { panoramica: V.panoramica, coda: V.coda, flussi: V.flussi, ufficio: V.ufficio, contesto: V.contesto, incroci: V.incroci }
 
-// Fermo: lo chiede il sistema («riduci movimento»), il pannello nascosto, oppure l'impostazione «Animations: off»
-// del plugin (default). Mette la classe `fermo` sulla pagina per congelare animazioni CSS/SVG e timer del pannello.
+// Fermo: lo chiede il sistema («riduci movimento») oppure l'impostazione «Animations: off» del plugin (default),
+// che arriva col quadro e mette la classe `fermo` sulla pagina (il CSS ferma tutto anche lì).
 const diSistema = matchMedia('(prefers-reduced-motion: reduce)').matches
-const GIRO = ['/', '-', '\\', '|']
-let tic = 0
-let nascosto = Boolean(document.hidden)
 let fermo = true
-let timerDisegna = 0
-let timerOrologio = 0
-let timerGiro = 0
 document.documentElement.classList.add('fermo')
 
-function sincronizzaGiro() {
-  if (fermo || nascosto) {
-    if (timerGiro) {
-      clearInterval(timerGiro)
-      timerGiro = 0
-    }
-    return
-  }
-  if (timerGiro) return
-  timerGiro = setInterval(() => {
-    const g = GIRO[++tic % 4]
-    for (const el of document.querySelectorAll('.gira')) el.textContent = g
-  }, 140)
-}
-
 function animazioni(q = quadro) {
-  fermo = nascosto || diSistema || (q ? Boolean(q.fermo) : true)
+  fermo = diSistema || (q ? Boolean(q.fermo) : true)
   document.documentElement.classList.toggle('fermo', fermo)
-  sincronizzaGiro()
 }
 
 let quadro = null
 let dalWorker = false
+let fotoPronte = false
 let seqCarica = 0
 let seqApplicata = 0
 let vista = 'panoramica'
@@ -124,6 +103,42 @@ const ultimo = { vista: '', fonti: '', schede: '', piede: '', tabellone: '', pro
 const contiPrima = new Map()
 let timerAvviso = 0
 
+// L'HTML di ogni riquadro all'ultimo disegno, già letto dal browser: `rattoppa` lo confronta con quello nuovo.
+const modelli = new Map()
+function leggi(html) {
+  const t = document.createElement('template')
+  if (!t.content) return null
+  t.innerHTML = html
+  return t.content
+}
+/**
+ * Porta i figli di `vivo` (nella pagina) da `prima` a `dopo`, due letture dello stesso riquadro: dove i due
+ * modelli sono uguali il nodo vivo non si tocca (tiene quello che gli è stato messo dopo: le classi dei lampi,
+ * la foto caricata, un <details> aperto, un'animazione a metà); dove cambia un attributo o un testo si cambia
+ * quello; dove cambia la forma si sostituisce il pezzo. Falso se `vivo` non ha più i figli di `prima`: chi
+ * chiama riscrive tutto.
+ */
+function rattoppa(vivo, prima, dopo) {
+  const a = prima.childNodes, b = dopo.childNodes, v = vivo.childNodes
+  if (v.length !== a.length || a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i], y = b[i], z = v[i]
+    if (x.isEqualNode(y)) continue
+    if (x.nodeName !== y.nodeName || z.nodeName !== x.nodeName) {
+      vivo.replaceChild(document.importNode(y, true), z)
+      continue
+    }
+    if (y.nodeType !== 1) {
+      z.nodeValue = y.nodeValue
+      continue
+    }
+    for (const { name, value } of y.attributes) if (x.getAttribute(name) !== value) z.setAttribute(name, value)
+    for (const { name } of x.attributes) if (!y.hasAttribute(name)) z.removeAttribute(name)
+    if (!rattoppa(z, x, y)) z.replaceChildren(...[...y.childNodes].map((n) => document.importNode(n, true)))
+  }
+  return true
+}
+
 function metti(el, html, chiave) {
   // Ridisegna solo se cambia: uno scorrimento o un fuoco non saltano a ogni giro.
   if (ultimo[chiave] === html) return
@@ -132,13 +147,37 @@ function metti(el, html, chiave) {
   // e il fuoco della tastiera, ritrovati per chiave.
   const scorsi = [...el.querySelectorAll('[data-scorre]')].map((r) => [r.dataset.scorre, r.scrollTop])
   const fuoco = el.contains(document.activeElement) ? document.activeElement.dataset.k : ''
-  el.innerHTML = html
+  // Si toccano solo i nodi cambiati: quelli uguali restano dove sono, con le loro animazioni in corso. Se il
+  // riquadro non è più quello dell'ultimo disegno (o il browser non ha <template>), si riscrive per intero.
+  const nuovo = leggi(html), vecchio = modelli.get(chiave)
+  if (!nuovo || !vecchio || !rattoppa(el, vecchio, nuovo)) el.innerHTML = html
+  if (nuovo) modelli.set(chiave, nuovo)
+  else modelli.delete(chiave)
   for (const [nome, alto] of scorsi) for (const r of el.querySelectorAll('[data-scorre]')) if (r.dataset.scorre === nome) r.scrollTop = alto
   if (fuoco) [...el.querySelectorAll('[data-k]')].find((x) => x.dataset.k === fuoco && x.getClientRects().length)?.focus({ preventScroll: true })
   if (chiave === 'vista') nascondiFumetto()
   // Una foto profilo che non si è caricata non viene ritentata a ogni giro: resta l'icona disegnata.
   for (const f of el.querySelectorAll('[data-foto]')) if (rotte.has(sorgente(f))) f.classList.add('rotta')
   vesti(el)
+  misura(el)
+}
+
+/**
+ * Le misure che viste.js scrive in `data-g` («x:12 y:40 l:230») diventano variabili del CSS (--x, --y, --l)
+ * sull'elemento: la pagina non ammette `style=` nell'HTML (style-src 'self'), ma da qui si può.
+ * Servono ai fili accesi del diagramma, che sono strisce HTML messe e girate dal CSS.
+ */
+const misurati = new WeakMap()
+function misura(el) {
+  for (const p of el.querySelectorAll('[data-g]')) {
+    const g = p.dataset.g
+    if (misurati.get(p) === g) continue
+    misurati.set(p, g)
+    for (const coppia of g.split(' ')) {
+      const [nome, valore] = coppia.split(':')
+      if (/^[a-z]+$/.test(nome) && /^-?[\d.]+$/.test(valore)) p.style.setProperty('--' + nome, valore)
+    }
+  }
 }
 
 // Foto profilo: se il file di una mascotte non si carica, al suo posto resta l'icona disegnata.
@@ -174,11 +213,11 @@ function vesti(el) {
 async function chiedi(id, impronta) {
   if (chieste.get(id) === impronta) return
   chieste.set(id, impronta)
-  const eraLive = dalWorker
+  const eraPronto = fotoPronte
   try {
     const r = await api.plugin.request('regia.foto', { bot: id })
     if (!r || typeof r.url !== 'string' || !IMMAGINE.test(r.url)) {
-      if (!eraLive) chieste.delete(id)
+      if (!eraPronto) chieste.delete(id)
       return
     }
     sue.set(id, { impronta: String(r.impronta), url: r.url })
@@ -221,7 +260,11 @@ function disegna() {
     const prima = contiPrima.get(el.dataset.conta)
     contiPrima.set(el.dataset.conta, el.textContent)
     // Il numero è cambiato: una piccola animazione (il CSS la spegne con «riduci movimento»).
-    if (prima !== undefined && prima !== el.textContent && !fermo) el.classList.add(Number(el.textContent) > Number(prima) ? 'sale' : 'scende')
+    if (prima === undefined || prima === el.textContent || fermo) continue
+    // Il nodo può essere quello di prima, con la classe dell'ultima volta: si toglie e si rimette, così riparte.
+    el.classList.remove('sale', 'scende')
+    void el.offsetWidth
+    el.classList.add(Number(el.textContent) > Number(prima) ? 'sale' : 'scende')
   }
   metti($('vista'), VISTE[vista](senzaGuaste(quadro), ora, { ...scelte, nati: [...mosse.nati.keys()], spenti: [...mosse.spenti.keys()], usciti: mosse.usciti, entrati: [...mosse.entrati.keys()], partiti: mosse.partiti, passati: [...mosse.passati.keys()] }), 'vista')
   // La scheda della prova scelta sta sotto ogni vista: dal vivo finché gira, col registro quando è finita.
@@ -339,20 +382,27 @@ function posa() {
   if (mosse.nati.size || mosse.spenti.size || mosse.usciti.length || mosse.entrati.size || mosse.partiti.length || mosse.passati.size) timerMosse = setTimeout(posa, 300)
 }
 
-async function carica(nome = 'regia.quadro') {
+async function carica(nome = 'regia.quadro', daGiro = false) {
   const turno = ++seqCarica
   try {
     const nuovo = await api.plugin.request(nome)
     if (turno < seqApplicata) return
     seqApplicata = turno
     const prima = dalWorker ? quadro : null
+    const oraPronte = daGiro || nome === 'regia.aggiorna'
+    const primaVoltaPronte = oraPronte && !fotoPronte
+    if (oraPronte) fotoPronte = true
     dalWorker = true
     quadro = nuovo
     salvaCacheLocale(quadro)
     animazioni(quadro)
     muovi(prima, quadro)
     scelte.esiti = esitiVivi(scelte.esiti, quadro)
+    if (primaVoltaPronte) {
+      for (const [id, impronta] of chieste) if (sue.get(id)?.impronta !== impronta) chieste.delete(id)
+    }
     disegna()
+    if (primaVoltaPronte) vesti(document)
     lampeggia(quadro)
   } catch (errore) {
     // Resta scritto nei log del plugin (`orca plugin logs`): un errore qui non deve passare in silenzio.
@@ -711,10 +761,22 @@ document.addEventListener('focusin', (evento) => {
 document.addEventListener('focusout', nascondiFumetto)
 addEventListener('scroll', nascondiFumetto, { passive: true })
 
-// Come nella prova 2: l'orologio in fondo, e il segno di chi lavora che gira (/ - \ |).
-// Con prefers-reduced-motion, Animations: off o pannello nascosto i timer e le animazioni restano fermi.
+// A pagina nascosta (un'altra scheda, la finestra ridotta a icona, lo schermo spento) non si legge e non si
+// disegna: il worker va a riposo, i timer della pagina si fermano, un avviso di dati nuovi resta segnato,
+// e al ritorno si sveglia il worker e si aggiorna senza richieste ridondanti.
+let nascosta = document.visibilityState === 'hidden'
+let arretrato = false
+api.plugin.on('regia.cambiato', () => {
+  if (nascosta) arretrato = true
+  else void carica('regia.quadro', true)
+})
+
+// Come nella prova 2: l'orologio in fondo. Il segno di chi lavora che gira (/ - \ |) lo fa il CSS (`.gira`), e
+// con prefers-reduced-motion o Animations: off resta fermo.
+// Il conto alla rovescia della cache scende ogni secondo; a zero la riga si ridisegna («fredda»).
+// Con prefers-reduced-motion o Animations: off i numeri non scorrono: si aggiornano quando si ridisegna la vista.
 const orologio = () => {
-  if (nascosto) return
+  if (nascosta) return
   $('orol').textContent = new Date().toTimeString().slice(0, 8)
   // «aggiornato 3 s fa»: l'età dei dati scorre ogni secondo, anche tra un quadro e l'altro.
   if (quadro) metti($('fonti'), V.fonti(quadro, Date.now()), 'fonti')
@@ -733,48 +795,47 @@ function inviaVisibilita(visibile) {
   return api.plugin.request('regia.visibile', { visibile }).catch(() => {})
 }
 
-function sincronizzaTimer() {
-  if (nascosto) {
-    if (timerDisegna) { clearInterval(timerDisegna); timerDisegna = 0 }
-    if (timerOrologio) { clearInterval(timerOrologio); timerOrologio = 0 }
-    sincronizzaGiro()
-    return
-  }
-  // «da 4 min», «tra 15 h»: si aggiornano da soli, senza nuove letture.
-  if (!timerDisegna) timerDisegna = setInterval(disegna, 30_000)
-  if (!timerOrologio) timerOrologio = setInterval(orologio, 1000)
-  sincronizzaGiro()
+// I due timer della pagina: l'orologio, e ogni mezzo minuto un ridisegno («da 4 min», «tra 15 h» si aggiornano
+// da soli, senza nuove letture). Girano solo a pagina visibile.
+let timer = []
+function avviaTimer() {
+  fermaTimer()
+  timer = [setInterval(orologio, 1000), setInterval(disegna, 30_000)]
 }
-
-function sincronizzaVisibilita() {
-  const oraNascosto = Boolean(document.hidden)
-  if (oraNascosto === nascosto) return
-  nascosto = oraNascosto
-  animazioni(quadro)
-  sincronizzaTimer()
-  if (nascosto) {
+function fermaTimer() {
+  for (const t of timer) clearInterval(t)
+  timer = []
+}
+function cambiaVisibilita() {
+  const oraNascosta = document.visibilityState === 'hidden'
+  if (oraNascosta === nascosta) return
+  nascosta = oraNascosta
+  document.documentElement.classList.toggle('nascosta', nascosta)
+  if (nascosta) {
+    fermaTimer()
     void inviaVisibilita(false)
     return
   }
+  avviaTimer()
   orologio()
   void inviaVisibilita(true)
-  void carica('regia.quadro')
+  if (arretrato || !dalWorker) {
+    const eraArretrato = arretrato
+    arretrato = false
+    void carica('regia.quadro', eraArretrato)
+  } else {
+    disegna()
+  }
 }
-
-api.plugin.on('regia.cambiato', () => {
-  if (nascosto || document.hidden) return
-  void carica()
-})
-
 // Quando il pannello non è visibile (scheda cambiata, finestra minimizzata, schermo spento) entra subito in pausa.
-// window.blur da solo non mette in pausa se document.hidden è false, così il pannello resta vivo mentre si usa la chat accanto.
-document.addEventListener('visibilitychange', sincronizzaVisibilita)
-window.addEventListener('focus', sincronizzaVisibilita)
-window.addEventListener('blur', sincronizzaVisibilita)
+// window.blur da solo non mette in pausa se visibilityState resta visible, così il pannello resta vivo accanto alla chat.
+document.addEventListener('visibilitychange', cambiaVisibilita)
+window.addEventListener('focus', cambiaVisibilita)
+window.addEventListener('blur', cambiaVisibilita)
 window.addEventListener('pagehide', () => {
-  nascosto = true
-  animazioni(quadro)
-  sincronizzaTimer()
+  nascosta = true
+  document.documentElement.classList.toggle('nascosta', true)
+  fermaTimer()
   void inviaVisibilita(false)
 })
 
@@ -809,11 +870,12 @@ if (api.storage?.get) {
 
 // Il pannello si apre sempre sulla Panoramica: il diagramma dei flussi è la prima cosa che si vede.
 animazioni(quadro)
-sincronizzaTimer()
-if (nascosto) {
+document.documentElement.classList.toggle('nascosta', nascosta)
+if (nascosta) {
   void inviaVisibilita(false)
 } else {
   orologio()
+  avviaTimer()
   void inviaVisibilita(true)
   await carica()
 }

@@ -1662,7 +1662,7 @@ test('a click on something of a server opens it on that server, or opens nothing
   const lui = q.bot.find((b: any) => b.nome === 'Quill')
   const V = await import('../panel/viste.js')
   const bersaglio = V.chatDi(lui)
-  assert.deepEqual(bersaglio, { percorso: f.casa, terminale: null, server: 'hub' })
+  assert.deepEqual(bersaglio, { percorso: f.casa, terminale: null, server: 'hub', bot: QUILL })
   assert.ok(V.panoramica(q, NOW, {}).includes('&quot;server&quot;:&quot;hub&quot;'))
   assert.deepEqual(await a.worker.request('regia.apri', bersaglio), { aperto: true, come: 'scheda' })
   assert.deepEqual(a.host.callsOf('workspace.open').at(-1), { workspaceId: 'sul-server' })
@@ -1681,11 +1681,57 @@ test('a click on something of a server opens it on that server, or opens nothing
   assert.equal((await c.worker.request('regia.apri', { percorso: f.casa, terminale: null })).aperto, false)
   assert.equal(c.host.callsOf('workspace.open').length, 0)
   await c.worker.deactivate()
-  // Servers off, or a name that cannot be a server: nothing is opened.
+  // Servers off: the server is not read, but a click on its bot still opens it there. A name that cannot be a server opens nothing.
   const d = await monta2(workspaces, {})
-  await d.worker.request('regia.aggiorna')
-  for (const x of [bersaglio, { ...bersaglio, server: '--help' }]) assert.equal((await d.worker.request('regia.apri', x)).aperto, false)
+  const spento = await d.worker.request('regia.aggiorna')
+  assert.equal((await d.worker.request('regia.apri', { ...bersaglio, server: '--help' })).aperto, false)
   assert.equal(d.host.callsOf('workspace.open').length, 0)
+  // Nothing was read about it, so the panel sends the bot and no path: the worker asks that server for its tabs, once.
+  const fermo = spento.bot.find((b: any) => b.nome === 'Quill')
+  assert.deepEqual([fermo.sessione, fermo.casaPercorso], [null, undefined])
+  const alBot = V.chatDi(fermo)
+  assert.deepEqual(alBot, { percorso: null, terminale: null, server: 'hub', bot: QUILL })
+  assert.ok(V.panoramica(spento, NOW, {}).includes(`&quot;server&quot;:&quot;hub&quot;,&quot;bot&quot;:&quot;${QUILL}&quot;`))
+  const prima = f.lanci.filter((a) => a.includes('--environment')).length
+  assert.deepEqual(await d.worker.request('regia.apri', alBot), { aperto: true, come: 'scheda' })
+  assert.deepEqual(d.host.callsOf('workspace.open').at(-1), { workspaceId: 'sul-server' })
+  assert.deepEqual(f.lanci.filter((a) => a.includes('--environment')).slice(prima).map((a) => a.filter((x) => x !== '--json').join(' ')), ['worktree ps --limit 300 --environment hub'])
+  // A bot id that is not one, or a bot that server does not have, opens nothing.
+  for (const bot of ['../x', '99999999-9999-4999-8999-999999999999']) assert.equal((await d.worker.request('regia.apri', { ...alBot, bot })).aperto, false)
+  assert.equal(d.host.callsOf('workspace.open').length, 1)
+})
+
+test('the mark of a paired server sits next to every bot and agent that lives on one, and nowhere else', async () => {
+  const f = dueComputer()
+  const host = mockHost({ results: { 'workspace.list': { workspaces: [], truncated: false }, 'terminal.focus': { focused: false }, 'workspace.open': { opened: true }, 'commands.run': { ran: true }, 'notifications.show': { delivered: true }, 'statusBar.update': { ok: true } }, settings: {}, storage: letti('hub') })
+  const worker = await mountWorker({ default: (orca: any) => avvia(orca, f.dip), deactivate }, { host, events: ['agent.status.changed', 'workspace.changed', 'workspace.created', 'workspace.removed'], commands: ['show'] })
+  attivo = worker
+  const q = await checked(worker).request('regia.aggiorna')
+  const V = await import('../panel/viste.js')
+  const lui = q.bot.find((b: any) => b.nome === 'Quill'), unAltro = q.bot.find((b: any) => !b.server)
+  assert.ok(V.suServer(lui).includes('title="On the paired server hub"') && V.suServer(lui).includes('<svg'))
+  assert.equal(V.suServer(unAltro), '')
+  const segni = (html: string): number => html.split('class="su-server"').length - 1
+  // The Overview (its card in the diagram), its card among the bots, the Office as a list and as a map.
+  assert.ok(segni(V.panoramica(q, NOW, {})) >= 1)
+  assert.equal(segni(V.tabelle(q, NOW, {})), 1)
+  assert.ok(segni(V.ufficio(q, NOW, { lista: true })) >= 1)
+  assert.ok(V.ufficio(q, NOW, {}).includes('class="srv-m"'))
+  // With no bot on a server, the mark is nowhere.
+  f.stato.senzaBot = true
+  const senza = await checked(worker).request('regia.aggiorna')
+  for (const html of [V.panoramica(senza, NOW, {}), V.tabelle(senza, NOW, {})]) assert.equal(segni(html), 0)
+})
+
+test('a bot whose uploaded picture cannot be read shows its initials, not a random drawing', async () => {
+  const V = await import('../panel/viste.js')
+  assert.deepEqual(['Quill', 'Night Owl', 'atlas (hub)', 'Élan vital extra', '🦊', ''].map(V.inizialiDi), ['QU', 'NO', 'AT', 'ÉV', '', ''])
+  const b = { nome: 'Night Owl', casa: 'night-owl', fotoManca: true }
+  assert.equal(V.chiaveIcona(b), '·sigla:NO')
+  assert.ok(V.icona(V.chiaveIcona(b)).includes('<text class="sigla"') && V.icona(V.chiaveIcona(b)).includes('>NO</text>'))
+  // Readable, or with no letters to write: the icon as before.
+  assert.equal(V.chiaveIcona({ ...b, fotoManca: undefined }), 'night-owl')
+  assert.equal(V.chiaveIcona({ nome: '🦊', casa: '', fotoManca: true }), '🦊')
 })
 
 /** The server `hub` of `dueComputer` gives these rows to `worktree ps` (`casa`: its row for Quill's home); every command launched is kept. */
@@ -1732,7 +1778,7 @@ test('a server bot\'s chat opens by the id of its row in that server\'s `worktre
   assert.equal(lui.sessione, null)
   const V = await import('../panel/viste.js')
   const chat = V.chatDi(lui)
-  assert.deepEqual(chat, { percorso: f.casa, terminale: null, server: 'hub' })
+  assert.deepEqual(chat, { percorso: f.casa, terminale: null, server: 'hub', bot: QUILL })
   assert.deepEqual(await worker.request('regia.apri', chat), { aperto: true, come: 'scheda' })
   assert.deepEqual(aperti, [CASA_QUILL])
   // The round already read it: the click launches nothing.
@@ -1889,7 +1935,7 @@ test('when workspace.list omits paired-server tabs, a click opens the remote wor
   const lui = q.bot.find((b: any) => b.nome === 'Quill')
   const V = await import('../panel/viste.js')
   const bersaglio = V.chatDi(lui)
-  assert.deepEqual(bersaglio, { percorso: f.casa, terminale: null, server: 'hub' })
+  assert.deepEqual(bersaglio, { percorso: f.casa, terminale: null, server: 'hub', bot: QUILL })
   // Remote click falls back to the trusted worktreeId from `worktree ps --environment hub`, never 'qui'.
   assert.deepEqual(await worker.request('regia.apri', bersaglio), { aperto: true, come: 'scheda' })
   assert.deepEqual(host.callsOf('workspace.open').at(-1), { workspaceId: 'folder:remote-quill' })
@@ -2494,7 +2540,7 @@ test('an item that mentions a Create bot card gets a callout whose button opens 
   assert.ok(html.includes('Open Atlas in Orca ›'))
   assert.ok(!/already|orca_session_id/i.test(html))
   // The same target as the item's own link: the bot's home on its server, never a chat session.
-  const atlas = { percorso: '/home/demo-server/.orca/bots/atlas', terminale: null, server: 'hub' }
+  const atlas = { percorso: '/home/demo-server/.orca/bots/atlas', terminale: null, server: 'hub', bot: 'bot-atlas' }
   for (const classe of ['cb-apri', 'va collega']) {
     const tutti = bersagli(html, classe)
     assert.ok(tutti.length > 0, classe)
@@ -2520,7 +2566,15 @@ test('the callout of a bot whose home is not known says it goes to the bot\'s ca
     b.sessione = null
     delete b.casaPercorso
   }
-  const html = (await import('../panel/viste.js')).coda(q, NOW, {})
+  const V = await import('../panel/viste.js')
+  // On a paired server the home is not needed: the click carries the bot, and the worker finds its home there.
+  const suServer = V.coda(q, NOW, {})
+  assert.ok(suServer.includes('class="cb-apri" data-apri="{&quot;percorso&quot;:null,&quot;terminale&quot;:null,&quot;server&quot;:&quot;hub&quot;,&quot;bot&quot;:&quot;bot-atlas&quot;}" data-ripiego="bot:Atlas"'), suServer)
+  assert.ok(suServer.includes('Open Atlas in Orca'))
+  // On this computer there is nowhere to go but the bot's card.
+  for (const b of q.bot as any[]) delete b.server
+  for (const v of q.coda.voci as any[]) delete v.server
+  const html = V.coda(q, NOW, {})
   assert.ok(html.includes('class="crea-bot"'))
   assert.ok(html.includes('<button type="button" class="cb-apri" data-vai="bot:Atlas"'), html)
   assert.ok(html.includes('go to Atlas&#39;s card ›') && !html.includes('Open Atlas in Orca'))
@@ -2706,6 +2760,7 @@ async function montaPannello(opz: {
   const els = new Map<string, ReturnType<typeof makeEl>>()
   for (const id of ['fonti', 'schede', 'tabellone', 'vista', 'prova', 'scr', 'orol', 'avviso']) els.set(id, makeEl(id))
   const winListeners = new Map<string, ((...a: any[]) => void)[]>()
+  const docListeners = new Map<string, ((...a: any[]) => void)[]>()
   const panelHandlers = new Map<string, ((...a: any[]) => void)[]>()
   const docEl = makeEl('html')
   const body = makeEl('body')
@@ -2721,17 +2776,24 @@ async function montaPannello(opz: {
       winListeners.set(ev, list)
     }
   }
-  ;(globalThis as any).document = {
+  const docMock = {
     hidden: false,
+    visibilityState: 'visible',
     documentElement: docEl,
     body,
     activeElement: null,
     getElementById: (id: string) => els.get(id) ?? null,
     createElement: () => makeEl(),
-    addEventListener: () => {},
-    querySelectorAll: () => [],
+    addEventListener: (ev: string, fn: (...a: any[]) => void) => {
+      const list = docListeners.get(ev) ?? []
+      list.push(fn)
+      docListeners.set(ev, list)
+    },
+    querySelectorAll: () => [] as any[],
     querySelector: () => null
   }
+  ;(globalThis as any).document = docMock
+  const localStore = opz.localStore === 'throw' ? null : opz.localStore
   ;(globalThis as any).localStorage =
     opz.localStore === 'throw'
       ? {
@@ -2743,9 +2805,9 @@ async function montaPannello(opz: {
           }
         }
       : {
-          getItem: (k: string) => opz.localStore?.get(k) ?? null,
+          getItem: (k: string) => localStore?.get(k) ?? null,
           setItem: (k: string, v: string) => {
-            opz.localStore?.set(k, v)
+            localStore?.set(k, v)
           }
         }
   ;(globalThis as any).orca = {
@@ -2773,7 +2835,12 @@ async function montaPannello(opz: {
   const emetti = (ev: string, payload?: unknown) => {
     for (const fn of panelHandlers.get(ev) ?? []) fn(payload)
   }
-  return { els, modPromise, emetti, smonta }
+  const visibilita = (hidden: boolean) => {
+    docMock.hidden = hidden
+    docMock.visibilityState = hidden ? 'hidden' : 'visible'
+    for (const fn of docListeners.get('visibilitychange') ?? []) fn()
+  }
+  return { els, docEl, docMock, modPromise, emetti, visibilita, smonta }
 }
 
 const quadroConBot = (quando: number, nomeBot: string) => {
@@ -2887,4 +2954,86 @@ test('panel SWR cache: localStorage sync first frame, api.storage fallback, and 
       p.smonta()
     }
   }
+})
+
+test('panel visibility integration: html.nascosta, worker sleep/wake, arretrato coalescing, and cold-frame avatar retry', async () => {
+  const liveQ = quadroConBot(Date.now(), 'VisBot')
+  const visEvents: boolean[] = []
+  let quadroCalls = 0
+  let fotoCalls = 0
+  let fotoReady = false
+  const imgAttrs = new Map<string, string>()
+  const fakeAvatarEl = {
+    dataset: { sua: liveQ.bot[0].id, impronta: 'imp-1' },
+    classList: { remove: () => {} },
+    querySelector: () => ({
+      localName: 'img',
+      setAttribute: (k: string, v: string) => imgAttrs.set(k, v)
+    })
+  }
+  const pngUrl = 'data:image/png;base64,AAAA'
+
+  const p = await montaPannello({
+    localStore: new Map(),
+    request: async (name, input) => {
+      if (name === 'regia.visibile') {
+        visEvents.push(Boolean((input as any)?.visibile))
+        return { visibile: Boolean((input as any)?.visibile) }
+      }
+      if (name === 'regia.quadro') {
+        quadroCalls++
+        return liveQ
+      }
+      if (name === 'regia.foto') {
+        fotoCalls++
+        return fotoReady ? { impronta: 'imp-1', url: pngUrl } : null
+      }
+      return null
+    }
+  })
+
+  try {
+    // Expose a [data-sua] node on vista and document so vesti() exercises cold-frame avatar retry even when HTML is unchanged.
+    const vistaEl = p.els.get('vista')!
+    vistaEl.querySelectorAll = ((sel: string) => (sel === '[data-sua]' ? [fakeAvatarEl] : [])) as any
+    p.docMock.querySelectorAll = ((sel: string) => (sel === '[data-sua]' ? [fakeAvatarEl] : [])) as any
+
+    await p.modPromise
+    await new Promise((r) => setTimeout(r, 10))
+    assert.deepEqual(visEvents, [true])
+    assert.equal(quadroCalls, 1)
+    assert.equal(p.docEl.classList.has('nascosta'), false)
+    assert.equal(fotoCalls, 1, 'initial cold-frame avatar fetch attempted')
+    assert.equal(imgAttrs.get('src'), undefined)
+
+    // Hide panel: sets html.nascosta and notifies worker to sleep.
+    p.visibilita(true)
+    assert.equal(p.docEl.classList.has('nascosta'), true)
+    assert.deepEqual(visEvents, [true, false])
+
+    // Show again with NO pending regia.cambiato: wakes worker without redundant regia.quadro pull.
+    p.visibilita(false)
+    assert.equal(p.docEl.classList.has('nascosta'), false)
+    assert.deepEqual(visEvents, [true, false, true])
+    assert.equal(quadroCalls, 1, 'no redundant regia.quadro when nothing arrived while hidden')
+
+    // Hide again, receive regia.cambiato while hidden (coalesced into arretrato, no fetch while hidden).
+    p.visibilita(true)
+    fotoReady = true
+    p.emetti('regia.cambiato', { quando: liveQ.quando })
+    await new Promise((r) => setTimeout(r, 10))
+    assert.equal(quadroCalls, 1, 'regia.cambiato while hidden does not fetch immediately')
+
+    // Show again: consumes arretrato once, fetches live quadro, and retries avatar even though HTML is identical.
+    p.visibilita(false)
+    await new Promise((r) => setTimeout(r, 15))
+    assert.equal(quadroCalls, 2)
+    assert.equal(fotoCalls, 2, 'cold-frame avatar retried on first live giro update')
+    assert.equal(imgAttrs.get('src'), pngUrl)
+  } finally {
+    p.smonta()
+  }
+  // smonta() triggers pagehide -> html.nascosta + regia.visibile(false).
+  assert.equal(p.docEl.classList.has('nascosta'), true)
+  assert.equal(visEvents.at(-1), false)
 })
