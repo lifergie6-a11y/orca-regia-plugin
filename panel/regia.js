@@ -2,6 +2,9 @@
 // Tutto l'HTML viene da viste.js. Il pannello non chiama mai la rete né la CLI: parla solo col worker.
 import * as V from './viste.js'
 import { T } from './testi.js'
+import { avviaColori, sezioneColori } from './colors.js'
+import { sezioneModelli, PREF_MODELLI } from './models.js'
+import { montaPrefs } from './prefs.js'
 
 const api = globalThis.orca
 const $ = (id) => document.getElementById(id)
@@ -23,6 +26,8 @@ let dalWorker = false
 let fotoPronte = false
 let seqCarica = 0
 let seqApplicata = 0
+// Il riquadro «[ prefs ]» (montato in fondo): un cambio di preferenza può arrivare prima che sia montato.
+let prefs = null
 let vista = 'panoramica'
 // `aperte`: le voci della coda con la domanda aperta (per uid), così un ridisegno non le richiude.
 // Della coda: `filtro` («oggi», «decidere», «corso»), `progetto` (una corsia sola; undefined: tutte) e
@@ -36,6 +41,8 @@ const scelte = { lista: false, scelto: '', tipo: '', tutti: false, stato: '', fo
 const CHIAVE_CHIUSE = 'coda.corsieChiuse'
 const CHIAVE_CACHE = 'quadro.cache'
 const CHIAVE_CACHE_LOCALE = 'regia.quadro.cache'
+// Piattaforma e modello sulle schede: mostrarli o no, in breve o per intero (models.js; nello storage del pannello).
+let prefModelli = { ...PREF_MODELLI }
 
 function quadroValido(x) {
   if (!x || typeof x !== 'object' || Array.isArray(x)) return false
@@ -255,7 +262,8 @@ function disegna() {
     'schede'
   )
   metti($('scr'), V.piede(quadro), 'piede')
-  metti($('tabellone'), V.tabellone(senzaGuaste(quadro), { vista, stato: scelte.stato, fornitore: scelte.fornitore, aperto: tab.sopra || tab.fisso, prova: scelte.prova }), 'tabellone')
+  const q = { ...senzaGuaste(quadro), prefModelli }
+  metti($('tabellone'), V.tabellone(q, { vista, stato: scelte.stato, fornitore: scelte.fornitore, aperto: tab.sopra || tab.fisso, prova: scelte.prova }), 'tabellone')
   for (const el of $('tabellone').querySelectorAll('[data-conta]')) {
     const prima = contiPrima.get(el.dataset.conta)
     contiPrima.set(el.dataset.conta, el.textContent)
@@ -266,7 +274,7 @@ function disegna() {
     void el.offsetWidth
     el.classList.add(Number(el.textContent) > Number(prima) ? 'sale' : 'scende')
   }
-  metti($('vista'), VISTE[vista](senzaGuaste(quadro), ora, { ...scelte, nati: [...mosse.nati.keys()], spenti: [...mosse.spenti.keys()], usciti: mosse.usciti, entrati: [...mosse.entrati.keys()], partiti: mosse.partiti, passati: [...mosse.passati.keys()] }), 'vista')
+  metti($('vista'), VISTE[vista](q, ora, { ...scelte, nati: [...mosse.nati.keys()], spenti: [...mosse.spenti.keys()], usciti: mosse.usciti, entrati: [...mosse.entrati.keys()], partiti: mosse.partiti, passati: [...mosse.passati.keys()] }), 'vista')
   // La scheda della prova scelta sta sotto ogni vista: dal vivo finché gira, col registro quando è finita.
   const prova = scelte.prova ? (quadro.sandbox?.prove ?? []).find((p) => p.id === scelte.prova) : null
   if (prova) copiaProva = prova
@@ -839,6 +847,9 @@ window.addEventListener('pagehide', () => {
   void inviaVisibilita(false)
 })
 
+// Il template di colore: parte subito in ascolto; un cambio da Settings arriva anche dopo il primo disegno.
+const colori = avviaColori(api, { cambiato: () => prefs?.ridisegna() })
+
 // Primo fotogramma istantaneo dalla cache (SWR): prima localStorage sincrono, poi storage del plugin come ripiego.
 applicaCache(leggiCacheLocale())
 if (api.storage?.get) {
@@ -867,6 +878,31 @@ if (api.storage?.get) {
     // Lo storage non risponde: le corsie partono tutte aperte.
   }
 }
+
+// Uno storage lento non tiene fermo il primo disegno più di 400 ms.
+await Promise.race([colori.pronto, new Promise((fatto) => setTimeout(fatto, 400))])
+
+// Il tasto «[ prefs ]» della barra: una sezione per argomento (prefs.js), ognuna con le sue preferenze salvate.
+const sezModelli = await sezioneModelli({ storage: api.storage, cambiate: (p, daFuori) => { prefModelli = p; disegna(); if (daFuori) prefs?.ridisegna() } })
+prefModelli = sezModelli.pref
+if (quadro && (prefModelli.vedi !== PREF_MODELLI.vedi || prefModelli.lunga !== PREF_MODELLI.lunga)) disegna()
+// La sezione «colors»: il template si vede subito (scegli lo mette su <html> prima di salvarlo), quindi il riquadro si
+// ridisegna col radio nuovo; se il salvataggio non riesce torna quello di prima, il riquadro si rimette a posto e lo
+// si dice.
+const coloriPref = {
+  id: 'colori',
+  disegna: () => sezioneColori(colori.attuale(), T.colori),
+  cambia: (el) => {
+    if (el.dataset.pref !== 'colori') return false
+    void colori.scegli(el.value).then((r) => {
+      if (r.ok) return
+      avviso(T.colori.failed(r.errore || T.pannello.errorWord))
+      prefs?.ridisegna()
+    })
+    return true
+  }
+}
+prefs = montaPrefs({ tasto: $('prefs'), riquadro: $('pref-riquadro'), sezioni: [sezModelli.sezione, coloriPref] })
 
 // Il pannello si apre sempre sulla Panoramica: il diagramma dei flussi è la prima cosa che si vede.
 animazioni(quadro)

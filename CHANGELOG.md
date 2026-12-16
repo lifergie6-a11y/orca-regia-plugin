@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.9.5 — 2026-12-11
+
+It asks for the same capabilities and settings as 0.9.4, so updating needs no new approval. The preferences below are kept in the plugin's own storage.
+
+Thank you to **HandyJoshua**, who wrote the three things in this version and their tests (#22).
+
+### New
+
+- **Platform and model on every card.** Agents, bots, their workers and the Queue's items show what they run on, in a small bordered label such as "Claude · Opus 5.5"; the exact id and the effort are in the tooltip, and in the long form of the label. The model comes from the optional state file, or from Orca for orchestration workers (`orchestration worker-list`). When neither says, the label shows the platform alone, and an effort nobody gave is left out: nothing is guessed. The labels are on by default; the **[ prefs ]** box turns them off, or makes them long.
+- **The effort of orchestration workers.** Orca gives it one worker at a time, so the plugin runs one more read command, `orchestration worker-show --dispatch <id> --full`: in the background, once for each dispatch of this computer that `worker-list` lists with its agent. A round never waits for it; at most two run at a time, each with an 8-second timeout; one that does not answer is asked again a minute later; only the 24 most recent dispatches are asked; and none is asked while the labels are off. Workers of paired servers stay without effort.
+- **Colour templates.** Four of them: **Classic**, today's colours and the default, so nothing changes until you pick another; **Orca**, the colours of Orca around the panel, following its light or dark theme; **Terminal**, green on a dark screen; **High contrast**, text at 7:1 or more. The switch shows at once, without a reload. The server mark and "working · waiting on you" keep at least 4.5:1 on their card in every template.
+- **A [ prefs ] box** in the top bar, one section per topic: platform and model, and colours.
+
+## 0.9.4 — 2026-12-10
+
+It asks for the same capabilities and settings as 0.9.3, so updating needs no new approval.
+
+### New
+
+- **Working and waiting on you, both at once.** A bot with an item in Needs you used to say only "1 waiting on you", also while its chat had a turn in progress or one of its agents was working: the work was hidden behind the question. Now it says both, "working · 1 waiting on you" (or "workers busy · 1 waiting on you"). In the diagram its card stays amber, with "working" in blue above the count and a straight blue edge on the left; on its card in the lists the two states stand side by side, each with its mark; on the Office map its avatar sits at the desk and types, with the question mark above it. The same goes for an agent that waits on you in its terminal while its sub-agents are busy. Who only waits looks as before.
+
+### Changed
+
+- **A handoff in progress counts as work.** A bot whose worker is still on a handoff says "workers busy" also when that worker runs in a folder that is not one of the bot's workspaces, where only the handoff tells. It used to say "listening", or only "1 waiting on you".
+
+### Fixed
+
+- **The "now" row of a bot's card no longer runs into the rows below it.** Since 0.9.3 its lines (what the bot is answering, the worker it follows, the last request) were stacked on top of each other and over "items", because the rule that places the lit wires of the diagram also caught them.
+
 ## 0.9.3 — 2026-12-08
 
 It asks for the same capabilities and settings as 0.9.2, so updating needs no new approval.

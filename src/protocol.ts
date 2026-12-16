@@ -10,6 +10,10 @@ export type AgenteScheda = {
   da: number | null
   worker: boolean
   terminale: string | null
+  /** Il modello, com'è in `orchestration worker-list` (`claude-opus-5-5`). Assente: non si sa. */
+  modello?: string
+  /** Lo sforzo con cui Orca l'ha avviato, da `orchestration worker-show` (`xhigh`). Assente: non si sa. */
+  sforzo?: string
 }
 
 export type Scheda = {
@@ -131,7 +135,8 @@ export type Bot = {
     creaBot?: OffertaBot
     /** Il titolo della chat dell'item, solo per una voce con `creaBot`: un indizio nell'avviso. */
     chatTitolo?: string
-    consegne: { titolo: string; stato: string; inizio: number | null; fine: number | null; esito: string }[]
+    /** `agente`, `modello` e `sforzo`: del worker della consegna, da `orchestration worker-list` e `worker-show`. Assenti: non si sa. */
+    consegne: { titolo: string; stato: string; inizio: number | null; fine: number | null; esito: string; agente?: string; modello?: string; sforzo?: string }[]
     ultimaAttivita: number | null
     /** Quando è nato l'item. L'ultima attività non dice l'età: un item ritoccato per riordinarlo sembrerebbe nuovo. */
     nato?: number | null
@@ -164,6 +169,10 @@ export type Figlio = {
   stato: 'lavoro' | 'aspetta' | 'finito' | 'errore' | 'fermo'
   /** Il tipo di agente in parole («Claude Code»). Vuoto: non si sa. */
   agente: string
+  /** Il modello, da `orchestration worker-list`. Assente: non si sa. */
+  modello?: string
+  /** Lo sforzo, da `orchestration worker-show`. Assente: non si sa. */
+  sforzo?: string
   /** Un sub-agente visto nell'ultimo file di stato, che ora è fermo: c'era allora, adesso non si sa. */
   vecchio?: boolean
   da: number | null
@@ -267,6 +276,11 @@ export type VoceCoda = {
   da: number | null
   /** Chi ci lavora, quando si capisce: il worker con una consegna in corso o il progetto del titolo. */
   chi: string
+  /**
+   * Il worker della consegna in corso: il tipo di agente in parole e il modello, da `orchestration worker-list`, e lo
+   * sforzo da `worker-show`. Assente: nessuna consegna in corso. Con `agente` e `modello` vuoti: c'è, ma non si sa su cosa gira.
+   */
+  lavora?: { agente: string; modello: string; sforzo?: string }
   /**
    * Dal titolo, quando è scritto così: `<pallino> <Progetto> · <cosa> · ⏰ <gg/mm hh:mm>`.
    * 0 🔴 oggi o scaduto, 1 🟠 entro 3 giorni, 2 🟡 questa settimana, 3 ⚪ quando capita. Una scadenza di oggi

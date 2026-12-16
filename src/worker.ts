@@ -86,6 +86,11 @@ function quadroValido(x: unknown): x is Quadro {
     Array.isArray(q.zone)
   )
 }
+/**
+ * Le preferenze di «platform and model» del riquadro «[ prefs ]», nello storage del plugin: le scrive il pannello
+ * (panel/models.js, `CHIAVE_MODELLI`). Il worker ci legge solo se le etichette sono nascoste.
+ */
+const CHIAVE_MODELLI = 'modelli.preferenze'
 /** Tutti i server abbinati, come li sceglie il menu. */
 const TUTTI_I_SERVER: ServerScelto = { via: '*', nome: '' }
 /** Come finisce, col registro condiviso, il motivo di un invio che forse è arrivato. */
@@ -240,7 +245,8 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
         const quanti = Math.ceil((comandiARotazione(memoria.grezza?.bots.length ?? 0, 1 + (memoria.grezza?.server?.filter((s) => s.letto).length ?? 0)) * GIRO_CLI_MS) / (imp.secondi * 1000))
         // La coda si legge a ogni giro: gli item del bot scelto, o di tutti quando non ne è scelto nessuno.
         const orchestratore = quadro?.coda.presente && !quadro.coda.diTutti ? quadro.bot.find((b) => b.nome === quadro?.coda.bot)?.id : undefined
-        const grezza = await leggiCliAGiri(dip, imp.orca, memoria, { tutto, quanti, prioritario: orchestratore ?? imp.codaBot, tuttiGliItem: !imp.codaBot, server: server?.via })
+        const mostraSforzi = !riposo && (await etichetteInVista(tutto))
+        const grezza = await leggiCliAGiri(dip, imp.orca, memoria, { tutto, quanti, prioritario: orchestratore ?? imp.codaBot, tuttiGliItem: !imp.codaBot, server: server?.via, sforzi: mostraSforzi ? () => viva && !riposo : false })
         itemLetti = new Set(grezza.letti)
         cli = { parte: normaCli(grezza, dip.casa), quando: adesso, errore: null }
       } catch (e) {
@@ -382,6 +388,30 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     if (!EDIZIONE.scelteAllaCoda) return caricaBotScelte()
     const b = q.coda.presente ? q.bot.find((x) => x.nome === q.coda.bot) : undefined
     return { id: String(b?.id ?? '').toLowerCase(), nome: q.coda.bot }
+  }
+
+  /**
+   * Piattaforma e modello si vedono sulle schede? Sì, finché nel riquadro «[ prefs ]» non si toglie la spunta: solo
+   * allora `worker-show` non si lancia. Lo storage si legge una volta, poi a ogni giro completo (`rileggi`: il primo e
+   * «refresh») e quando Orca dice che quella chiave è cambiata, se lo dice. Uno storage che non risponde vale sì, come
+   * nel pannello.
+   */
+  let etichette: boolean | undefined
+  async function etichetteInVista(rileggi = false): Promise<boolean> {
+    if (etichette !== undefined && !rileggi) return etichette
+    try {
+      etichette = ((await orca.storage.get(CHIAVE_MODELLI)) as { vedi?: unknown } | null)?.vedi !== false
+    } catch {
+      etichette = true
+    }
+    return etichette
+  }
+  try {
+    ;(orca.storage as { onDidChange?: (fn: (cambio: { key?: string } | null) => void) => unknown }).onDidChange?.((cambio) => {
+      if (!cambio || typeof cambio.key !== 'string' || cambio.key === CHIAVE_MODELLI) etichette = undefined
+    })
+  } catch {
+    // Un Orca senza questo evento: la scelta arriva al prossimo giro completo.
   }
 
   async function caricaBotScelte(): Promise<BotScelte | null> {
@@ -693,6 +723,7 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
         inCorso = null
         // Un pannello visibile si fa sentire esplicitamente o rilegge il quadro a ogni giro: altrimenti si va a riposo.
         riposo = pannelloVisibile === false || ultimoPannello < ultimoGiro - PANNELLO_VIVO_MS
+        if (riposo) memoria.sforziInFila.length = 0
         // Qualcuno ha chiesto un giro mentre questo girava (e c'è un pannello visibile): parte appena si può.
         // Altrimenti il prossimo è quello a tempo sulla CLI, se attivo.
         if (!riposo && (daFare.cli || daFare.ancora)) programma(DOPO_EVENTO_MS)
@@ -752,6 +783,7 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     }
     riposo = true
     daFare.ancora = false
+    memoria.sforziInFila.length = 0
     timer?.annulla()
     timer = null
     scadenza = Infinity
@@ -969,6 +1001,7 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
 
   ferma = () => {
     viva = false
+    memoria.sforziInFila.length = 0
     timer?.annulla()
     for (const occhio of occhi.values()) occhio.chiudi()
     occhi.clear()
