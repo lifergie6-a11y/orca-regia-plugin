@@ -2,13 +2,11 @@
 // di stato facoltativo (modello, sforzo, contesto, cache, file toccati, incroci: spento se non se ne
 // indica uno) e, nelle case dei bot, i bot.json (quale foto profilo hanno in Orca) e l'immagine di chi ne ha caricata una.
 //
-// In lettura, con un'eccezione voluta e spenta finché non la si accende: la scelta su una domanda della
-// coda. I comandi sono un elenco fisso scritto qui sotto (`COMANDI`); in lettura tutti tranne `scelta` e
-// `sceltaChat`, che mandano un messaggio di stato al bot scelto nel menu «Send choices to» della Queue
-// quando si preme un'opzione nella coda (`mandaScelta`), mai da soli, e mai senza un bot scelto. Nessun
-// comando scrive a un agente o a un terminale, e nessuno risponde a un item: è il bot che scrive la scelta.
+// Le scritture della coda partono solo da un clic: `scelta` e `sceltaChat` per il bot scelto
+// nelle preferenze, `followUp` per svegliare il responsabile di un item in attesa.
+// Nessun comando scrive a un terminale o modifica lo stato dell'item.
 //
-// Una seconda eccezione, anche lei solo su un clic con conferma: «Apply to bots» nella vista Hierarchy manda a ogni
+// «Apply to bots» nella vista Hierarchy, dopo conferma, manda a ogni
 // bot della gerarchia un messaggio di stato con la sua regola (`regola`, `mandaRegola`), una volta sola per regola.
 // Non tocca i file dei bot.
 //
@@ -49,6 +47,8 @@ export const COMANDI = {
   // (`{bot}`), come messaggio di stato. `scelta` va nella chat dell'item `{item}`, quando l'item è di quel
   // bot; `sceltaChat` nella sua chat Home, quando l'item è di un altro bot (con la coda di tutti i bot).
   // Il corpo arriva sullo standard input (`--body-file -`), mai sulla riga di comando.
+  // Explicit Queue follow-up only: wake the owner in the item's own chat.
+  followUp: ['orchestration', 'send', '--from', EDIZIONE.mittente ?? 'regia', '--to', 'bot:{bot}', '--item', '{item}', '--type', 'handoff', '--subject', '{oggetto}', '--body-file', '-'],
   scelta: ['orchestration', 'send', '--from', EDIZIONE.mittente ?? 'regia', '--to', 'bot:{bot}', '--item', '{item}', '--type', 'status', '--subject', '{oggetto}', '--body-file', '-'],
   // La regola di un bot della gerarchia, nella sua chat Home, come messaggio di stato: solo da «Apply to bots», dopo
   // l'anteprima e la conferma. L'oggetto è fisso (`OGGETTO_REGOLA`), il corpo arriva sullo standard input.
@@ -173,7 +173,7 @@ export type Dipendenze = {
   adesso: () => number
   /** Lancia `orca <argomenti> --json` e restituisce il testo stampato. */
   lancia: (eseguibile: string, argomenti: string[], scadenzaMs?: number) => Promise<string>
-  /** Come `lancia`, ma scrive `ingresso` sullo standard input del comando. Solo per `scelta` e `sceltaChat`. */
+  /** Come `lancia`, ma scrive `ingresso` sullo standard input del comando. Solo per gli invii. */
   lanciaCon: (eseguibile: string, argomenti: string[], ingresso: string) => Promise<string>
   leggiFile: (percorso: string) => Promise<string>
   /** I nomi dentro una cartella. */
@@ -350,7 +350,7 @@ const NUMERO_ITEM = /^[1-9][0-9]{0,8}$/
  * UUID, l'item un numero, l'oggetto è quello di `messaggioScelta` (testo fisso col numero dell'item).
  * Nient'altro entra.
  */
-export function argomentiCon(comando: 'item1' | 'scelta' | 'sceltaChat', valori: { bot?: string; item: number; oggetto?: string; server?: string }): string[] {
+export function argomentiCon(comando: 'item1' | 'scelta' | 'sceltaChat' | 'followUp', valori: { bot?: string; item: number; oggetto?: string; server?: string }): string[] {
   const item = String(valori.item)
   if (!NUMERO_ITEM.test(item)) throw new Error(`invalid item number for ${comando}`)
   if (comando !== 'item1' && (!valori.bot || !ID_BOT.test(valori.bot))) throw new Error(`invalid bot id for ${comando}`)
@@ -423,6 +423,13 @@ const motivoCorto = (t: unknown): string => String(t ?? '').replace(/\s+/g, ' ')
  * niente» quando Orca l'ha rifiutata o il comando non è partito, «forse è partita» quando il comando è stato
  * fermato a metà o ha risposto qualcosa che non si legge.
  */
+export async function followUp(dip: Dipendenze, executable: string, bot: string, item: number, server: string, kind: 'mine' | 'push') {
+  const body = kind === 'mine'
+    ? '主人确认这件事在自己手上，请把卡片切成 Needs you 并写清要主人做什么。'
+    : '主人要求今天推进，请核实最新进展并推动；需要对外发消息时先拟稿给主人确认。'
+  return manda(dip, executable, () => argomentiCon('followUp', { bot, item, server, oggetto: oggettoScelta(item) }), body, FORSE)
+}
+
 export async function mandaScelta(dip: Dipendenze, eseguibile: string, x: { bot: string; numero: number; oggetto: string; corpo: string; nellItem?: boolean; server?: string }): Promise<string | null> {
   return manda(dip, eseguibile, () => argomentiCon(x.nellItem === false ? 'sceltaChat' : 'scelta', { bot: x.bot, item: x.numero, oggetto: x.oggetto, server: x.server }), x.corpo, FORSE)
 }

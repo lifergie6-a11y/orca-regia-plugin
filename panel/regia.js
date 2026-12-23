@@ -12,22 +12,29 @@ const api = globalThis.orca
 const $ = (id) => document.getElementById(id)
 const VISTE = { panoramica: V.panoramica, coda: V.coda, flussi: V.flussi, ufficio: V.ufficio, gerarchia: GER.gerarchia, contesto: V.contesto, incroci: V.incroci }
 
-// Fermo: lo chiede il sistema («riduci movimento») oppure l'impostazione «Animations: off» del plugin, che
-// arriva col quadro e mette la classe `fermo` sulla pagina (il CSS ferma tutto anche lì).
+// Fermo: lo chiede il sistema («riduci movimento»), il pannello nascosto, oppure l'impostazione «Animations: off»
+// del plugin (default). Mette la classe `fermo` sulla pagina per congelare animazioni CSS/SVG e timer del pannello.
 const diSistema = matchMedia('(prefers-reduced-motion: reduce)').matches
-let fermo = diSistema
-function animazioni(q) {
-  fermo = diSistema || Boolean(q && q.fermo)
+let nascosto = Boolean(document.hidden)
+let fermo = true
+let timerDisegna = 0
+let timerOrologio = 0
+document.documentElement.classList.add('fermo')
+
+function animazioni(q = quadro) {
+  fermo = nascosto || diSistema || (q ? Boolean(q.fermo) : true)
   document.documentElement.classList.toggle('fermo', fermo)
+  document.documentElement.classList.toggle('nascosta', nascosto)
 }
 
 let quadro = null
 // Il riquadro «[ prefs ]» (montato in fondo): un cambio di preferenza può arrivare prima che sia montato.
 let prefs = null
+let dalWorker = false
+let seqCarica = 0
+let seqApplicata = 0
 let vista = 'panoramica'
 // `aperte`: le voci della coda con la domanda aperta (per uid), così un ridisegno non le richiude.
-// Della coda: `filtro` («oggi», «decidere», «corso»), `progetto` (una corsia sola; undefined: tutte) e
-// `chiuse`, le corsie richiuse, che restano nello storage del plugin (storage:own) tra una volta e l'altra.
 // Dell'Office: `lista` (l'elenco di schede al posto della mappa) e `scelto` (l'avatar con la scheda aperta).
 // Della sandbox: `prova`, l'id della prova di cui è aperta la scheda (da qualsiasi vista).
 // Della coda anche `esiti`: le scelte premute in questo pannello (copiate, in invio, non riuscite, cambiate), per
@@ -35,10 +42,64 @@ let vista = 'panoramica'
 // o la voce esce dalla coda.
 // Della vista Hierarchy: `ger`, cioè l'anteprima di «Apply to bots» (le regole come le manderebbe il worker), gli
 // esiti dell'ultimo invio, e se una richiesta è in corso.
-const scelte = { scavalco: '', lista: false, scelto: '', tipo: '', tutti: false, stato: '', fornitore: '', aperte: [], filtro: '', progetto: undefined, chiuse: [], prova: '', esiti: {}, ger: {} }
-const CHIAVE_CHIUSE = 'coda.corsieChiuse'
-// Piattaforma e modello sulle schede: mostrarli o no, in breve o per intero (models.js; nello storage del pannello).
+const scelte = { scavalco: '', lista: false, scelto: '', tipo: '', tutti: false, stato: '', fornitore: '', aperte: [], rest: false, closed: '', original: null, prova: '', esiti: {}, ger: {} }
 let prefModelli = { ...PREF_MODELLI }
+const CHIAVE_CACHE = 'quadro.cache'
+const CHIAVE_CACHE_LOCALE = 'regia.quadro.cache'
+
+function quadroValido(x) {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return false
+  const f = x.fonti
+  const c = x.coda
+  return (
+    typeof x.quando === 'number' &&
+    Number.isFinite(x.quando) &&
+    Boolean(f && typeof f === 'object' && !Array.isArray(f)) &&
+    Boolean(f.cli && typeof f.cli === 'object' && !Array.isArray(f.cli) && typeof f.cli.ok === 'boolean') &&
+    Boolean(f.motore && typeof f.motore === 'object' && !Array.isArray(f.motore) && typeof f.motore.ok === 'boolean' && typeof f.motore.spento === 'boolean') &&
+    Boolean(x.conteggi && typeof x.conteggi === 'object' && !Array.isArray(x.conteggi)) &&
+    Boolean(c && typeof c === 'object' && !Array.isArray(c) && Array.isArray(c.voci) && Array.isArray(c.decidi) && Array.isArray(c.progetti)) &&
+    Array.isArray(x.bot) &&
+    Array.isArray(x.botInArrivo) &&
+    Array.isArray(x.attese) &&
+    Array.isArray(x.automazioni) &&
+    Array.isArray(x.messaggi) &&
+    Array.isArray(x.schede) &&
+    Array.isArray(x.progetti) &&
+    Array.isArray(x.incroci) &&
+    Array.isArray(x.zone)
+  )
+}
+
+function leggiCacheLocale() {
+  try {
+    const raw = globalThis.localStorage?.getItem(CHIAVE_CACHE_LOCALE)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    return quadroValido(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function salvaCacheLocale(q) {
+  if (!quadroValido(q) || !q.fonti.cli.ok || q.fonti.cli.errore || q.fonti.cli.parziale) return
+  try {
+    globalThis.localStorage?.setItem(CHIAVE_CACHE_LOCALE, JSON.stringify(q))
+  } catch {
+    // Sandbox senza localStorage o quota piena: si ignora senza bloccare il pannello.
+  }
+}
+
+function applicaCache(cached) {
+  if (dalWorker || !quadroValido(cached)) return false
+  if (quadro && cached.quando <= quadro.quando) return false
+  quadro = cached
+  lingue?.segui(quadro.linguaScelta)
+  animazioni(quadro)
+  disegna()
+  return true
+}
 // L'elenco aperto sotto il tabellone: `fisso` l'ha aperto un clic (o un tocco), `sopra` il passaggio del mouse.
 const tab = { fisso: '', sopra: '' }
 const chiudiTab = () => { tab.fisso = ''; tab.sopra = '' }
@@ -164,9 +225,13 @@ function vesti(el) {
 async function chiedi(id, impronta) {
   if (chieste.get(id) === impronta) return
   chieste.set(id, impronta)
+  const eraLive = dalWorker
   try {
     const r = await api.plugin.request('regia.foto', { bot: id })
-    if (!r || typeof r.url !== 'string' || !IMMAGINE.test(r.url)) return
+    if (!r || typeof r.url !== 'string' || !IMMAGINE.test(r.url)) {
+      if (!eraLive) chieste.delete(id)
+      return
+    }
     sue.set(id, { impronta: String(r.impronta), url: r.url })
     vesti(document)
   } catch {
@@ -192,15 +257,17 @@ function disegna() {
 function disegnaQuadro(quadro, ora) {
   // Se il file di stato è stato tolto, una vista che non ha più la sua scheda torna alla Overview. Se per un giro non si
   // legge, o non porta più il dato di nessuno, no: la vista resta e dice perché, e torna com'era quando torna lui.
-  const schede = V.schede(quadro)
+  const queue = V.queueGroups(quadro, ora, scelte)
+  const schede = V.schede(quadro, queue)
   if (quadro.fonti.motore.spento && !schede.some(([id]) => id === vista)) vista = 'panoramica'
   // Intanto la sua scheda resta, al suo posto: se no nessuna è selezionata, e Overlaps scivola dove stava Context.
   if (vista === 'contesto' && !schede.some(([id]) => id === vista)) schede.splice(4, 0, ['contesto', T.contesto.tab, 0, ''])
+  $('tabellone').hidden = $('piede').hidden = vista === 'coda'
   metti($('fonti'), V.fonti(quadro, ora), 'fonti')
   metti(
     $('schede'),
     schede
-      .map(([id, nome, n, tono]) => `<button role="tab" type="button" data-vista="${id}" class="${tono ? 'amb' : ''}" aria-selected="${id === vista}">${nome}<span class="conta">${n}</span></button>`)
+      .map(([id, nome, n, tono]) => `<button role="tab" type="button" data-vista="${id}" class="${tono ? 'amb' : ''}" aria-selected="${id === vista}">${nome}${n === null ? '' : `<span class="conta">${n}</span>`}</button>`)
       .join('<span class="p" aria-hidden="true">·</span>'),
     'schede'
   )
@@ -217,7 +284,7 @@ function disegnaQuadro(quadro, ora) {
     void el.offsetWidth
     el.classList.add(Number(el.textContent) > Number(prima) ? 'sale' : 'scende')
   }
-  metti($('vista'), VISTE[vista](q, ora, { ...scelte, nati: [...mosse.nati.keys()], spenti: [...mosse.spenti.keys()], usciti: mosse.usciti, entrati: [...mosse.entrati.keys()], partiti: mosse.partiti, passati: [...mosse.passati.keys()] }), 'vista')
+  metti($('vista'), VISTE[vista](q, ora, { ...scelte, queue, nati: [...mosse.nati.keys()], spenti: [...mosse.spenti.keys()], usciti: mosse.usciti, entrati: [...mosse.entrati.keys()], partiti: mosse.partiti, passati: [...mosse.passati.keys()] }), 'vista')
   // La scheda della prova scelta sta sotto ogni vista: dal vivo finché gira, col registro quando è finita.
   const prova = scelte.prova ? (quadro.sandbox?.prove ?? []).find((p) => p.id === scelte.prova) : null
   if (prova) copiaProva = prova
@@ -334,9 +401,15 @@ function posa() {
 }
 
 async function carica(nome = 'regia.quadro') {
+  const turno = ++seqCarica
   try {
-    const prima = quadro
-    quadro = await api.plugin.request(nome)
+    const nuovo = await api.plugin.request(nome)
+    if (turno < seqApplicata || (quadro && nuovo.quando < quadro.quando)) return
+    seqApplicata = turno
+    const prima = dalWorker ? quadro : null
+    dalWorker = true
+    quadro = nuovo
+    salvaCacheLocale(quadro)
     // Una lingua scelta altrove (un altro pannello, la finestra fuori da Orca) arriva col quadro: si segue la più recente.
     lingue?.segui(quadro?.linguaScelta)
     animazioni(quadro)
@@ -367,8 +440,6 @@ function lampo(el) {
 function vai(dove) {
   if (dove === 'coda') {
     vista = 'coda'
-    scelte.filtro = ''
-    scelte.progetto = undefined
     disegna()
     scrollTo({ top: 0, behavior: fermo ? 'auto' : 'smooth' })
     const cima = $('decidi')
@@ -415,12 +486,9 @@ async function apriInOrca(d) {
  * invio» resta finché la richiesta non torna.
  */
 function esitiVivi(esiti, q) {
-  const vive = (q?.coda?.voci ?? []).filter((v) => v.stato === 'needs_you' && v.domanda?.evento).map((v) => `${v.uid}:${v.domanda.evento}:`)
+  const vive = (q ? V.queueRows(q) : []).filter((v) => v.stato === 'needs_you' && v.domanda?.evento).map((v) => `${v.uid}:${v.domanda.evento}:`)
   return Object.fromEntries(Object.entries(esiti).filter(([k, es]) => vive.some((t) => k.startsWith(t)) && (es.stato === 'invio' || !q?.scelte?.[k])))
 }
-
-/** Quanto aspetta il pannello il worker: rilegge l'item e manda il messaggio, due comandi della CLI. */
-const ATTESA_SCELTA_MS = 45_000
 
 /**
  * Niente parte: si segna la scelta, si prova a copiare la risposta pronta (V.testoRisposta) e si apre la
@@ -446,14 +514,24 @@ async function copiaEApri(d, voce, q, o, chiave) {
   else if (d.vai) vai(d.vai)
 }
 
-/**
- * Un'opzione di una domanda della coda. Con un bot nel menu «Send choices to» la scelta va a lui: il pannello
- * manda al worker solo la voce, l'evento della domanda e due numeri, e il worker rilegge l'item da Orca e
- * manda il messaggio. Mentre parte, e dopo, i tasti di quella domanda sono spenti; se non parte si dice
- * perché e si può riprovare. Senza un bot non parte niente: copia e apre la chat.
- */
+async function queueAction(action) {
+  try {
+    const result = await api.plugin.request('regia.queue', action)
+    if (!result?.ok) avviso(T.coda.failed)
+    await carica()
+    if (vista === 'coda' && action.item) {
+      const row = [...document.querySelectorAll('.q-sent button')].find(x => x.dataset.k === 'voce:' + action.item)
+      row?.focus()
+    }
+  } catch {
+    avviso(T.coda.failed)
+  }
+}
+
+const address = (v) => ({ item: v.uid, server: v.server ? v.server.via : '' })
+
 async function scegli(d) {
-  const voce = (quadro?.coda?.voci ?? []).find((v) => v.uid === d.scelta)
+  const voce = V.queueRows(quadro).find((v) => v.uid === d.scelta)
   const q = Number(d.q), o = Number(d.o)
   const quesito = voce && voce.domanda?.evento === d.evento ? voce.domanda.domande?.[q] : undefined
   if (!quesito || !quesito.opzioni?.[o]) {
@@ -467,25 +545,8 @@ async function scegli(d) {
   const prima = V.esitiDi(quadro, scelte.esiti)[chiave]
   // Un secondo clic (o un doppio clic) mentre parte, o dopo che è partita, non fa niente.
   if (prima && (prima.stato === 'invio' || prima.stato === 'inviata')) return
-  scelte.esiti = { ...scelte.esiti, [chiave]: { o, stato: 'invio' } }
-  disegna()
-  let esito
-  try {
-    esito = await api.plugin.request('regia.scelta', { item: voce.uid, evento: voce.domanda.evento, q, o }, { timeoutMs: ATTESA_SCELTA_MS })
-  } catch (errore) {
-    esito = { stato: 'errore', motivo: errore?.code === 'timeout' ? T.pannello.workerSlow : T.pannello.workerNoAnswer(errore?.code || errore?.message || T.pannello.errorWord) }
-  }
-  // L'impostazione è stata svuotata intanto: niente è partito, si fa come senza.
-  if (esito?.stato === 'spento') {
-    const { [chiave]: _, ...resto } = scelte.esiti
-    scelte.esiti = resto
-    return copiaEApri(d, voce, q, o, chiave)
-  }
-  const stato = ['inviata', 'cambiata', 'errore'].includes(esito?.stato) ? esito.stato : 'errore'
-  scelte.esiti = { ...scelte.esiti, [chiave]: { o: stato === 'inviata' && Number.isInteger(esito.o) ? esito.o : o, stato, quando: esito?.quando, motivo: typeof esito?.motivo === 'string' ? esito.motivo : undefined } }
-  disegna()
-  // Una domanda cambiata: si rilegge subito la coda, così la carta mostra quella nuova.
-  if (stato === 'cambiata') void carica('regia.aggiorna')
+  const to = quadro.invioScelte?.suo ? 'owner' : quadro.invioScelte?.id
+  await queueAction({ kind: 'choice', ...address(voce), evento: voce.domanda.evento, q, o, to })
 }
 
 // ---------- la vista Hierarchy: team, livelli, regole e «Apply to bots» ----------
@@ -691,19 +752,29 @@ document.addEventListener('click', async (evento) => {
   } else if ('ufficioLista' in d) {
     scelte.lista = Boolean(d.ufficioLista)
     disegna()
-  } else if ('filtroCoda' in d) {
-    // «all» toglie anche il progetto; gli altri filtri si sommano alla corsia scelta.
-    scelte.filtro = d.filtroCoda
-    if (!d.filtroCoda) scelte.progetto = undefined
+  } else if ('rest' in d) {
+    scelte.rest = !scelte.rest
+    if (!scelte.rest && document.querySelector('.q-group .open')) scelte.aperte = []
     disegna()
-  } else if ('corsia' in d) {
-    scelte.chiuse = scelte.chiuse.includes(d.corsia) ? scelte.chiuse.filter((p) => p !== d.corsia) : [...scelte.chiuse, d.corsia]
-    disegna()
-    // Le corsie richiuse si ricordano. Se lo storage non risponde, valgono fino alla chiusura del pannello.
-    void api.storage?.set(CHIAVE_CHIUSE, scelte.chiuse).catch(() => {})
   } else if (d.voce) {
-    scelte.aperte = scelte.aperte.includes(d.voce) ? scelte.aperte.filter((u) => u !== d.voce) : [...scelte.aperte, d.voce]
+    const open = el.getAttribute('aria-expanded') === 'true'
+    scelte.aperte = open ? [] : [d.voce]
+    scelte.closed = open ? d.voce : ''
+    scelte.original = null
     disegna()
+  } else if (d.undo) {
+    await queueAction({ undo: d.undo })
+  } else if (d.action || d.original) {
+    const v = V.queueRows(quadro).find(x => x.uid === (d.item || d.original))
+    if (!v) return
+    if (d.action) await queueAction({ ...address(v), kind: d.action, updatedAt: v.updatedAt })
+    else {
+      try {
+        const result = el.getAttribute('aria-expanded') === 'true' ? null : await api.plugin.request('regia.original', address(v))
+        scelte.original = result ? { uid: v.uid, updatedAt: v.updatedAt, text: result.text } : null
+        disegna()
+      } catch { avviso(T.coda.failed) }
+    }
   } else if ('filtroTipo' in d) {
     scelte.tipo = d.filtroTipo
     disegna()
@@ -749,14 +820,8 @@ document.addEventListener('change', async (evento) => {
   if (r && 'invioScelte' in r) quadro = { ...quadro, invioScelte: r.invioScelte }
   else avviso(T.coda.menuFailed(r?.errore || T.pannello.errorWord))
   // Il menu si ridisegna sempre: col bot nuovo, o con quello di prima se non è cambiato.
+  prefs?.ridisegna()
   ultimo.vista = ''
-  disegna()
-})
-
-document.addEventListener('change', (evento) => {
-  const el = evento.target instanceof HTMLSelectElement && 'filtroProgetto' in evento.target.dataset ? evento.target : null
-  if (!el) return
-  scelte.progetto = el.value === '·tutti' ? undefined : el.value
   disegna()
 })
 
@@ -787,6 +852,20 @@ document.addEventListener('keydown', (evento) => {
     if (tab.fisso || tab.sopra) { chiudiTab(); disegna() }
     else if (scelte.prova) { scelte.prova = ''; disegna() }
     else if (scelte.scavalco) { scelte.scavalco = ''; disegna() }
+    else if (vista === 'coda' && $('pref-riquadro')?.hidden !== false) {
+      const row = document.querySelector('.q-row.open .q-head')
+      if (row) {
+        scelte.closed = row.dataset.voce
+        scelte.aperte = []
+        scelte.original = null
+        disegna()
+        document.querySelector('.vcoda [data-k="' + CSS.escape(row.dataset.k) + '"]')?.focus()
+      } else if (scelte.rest) {
+        scelte.rest = false
+        disegna()
+        document.querySelector('.q-rest')?.focus()
+      }
+    }
     return nascondiFumetto()
   }
   if (evento.key !== 'Enter' && evento.key !== ' ') return
@@ -867,20 +946,10 @@ document.addEventListener('focusin', (evento) => {
 document.addEventListener('focusout', nascondiFumetto)
 addEventListener('scroll', nascondiFumetto, { passive: true })
 
-// A pagina nascosta (un'altra scheda, la finestra ridotta a icona, lo schermo spento) non si legge e non si
-// disegna: un avviso di dati nuovi resta segnato, e al ritorno si richiede il quadro una volta.
-let nascosta = document.visibilityState === 'hidden'
-let arretrato = false
-api.plugin.on('regia.cambiato', () => {
-  if (nascosta) arretrato = true
-  else void carica()
-})
-
-// Come nella prova 2: l'orologio in fondo. Il segno di chi lavora che gira (/ - \ |) lo fa il CSS (`.gira`), e
-// con prefers-reduced-motion resta fermo.
-// Il conto alla rovescia della cache scende ogni secondo; a zero la riga si ridisegna («fredda»).
-// Con prefers-reduced-motion i numeri non scorrono: si aggiornano quando si ridisegna la vista.
+// Come nella prova 2: l'orologio in fondo, e il segno di chi lavora che gira (/ - \ |).
+// Con prefers-reduced-motion, Animations: off o pannello nascosto i timer e le animazioni restano fermi.
 const orologio = () => {
+  if (nascosto) return
   $('orol').textContent = new Date().toTimeString().slice(0, 8)
   // «aggiornato 3 s fa»: l'età dei dati scorre ogni secondo, anche tra un quadro e l'altro.
   if (quadro) metti($('fonti'), V.fonti(quadro, Date.now()), 'fonti')
@@ -894,32 +963,53 @@ const orologio = () => {
   }
   if (scaduta) disegna()
 }
-// I due timer della pagina: l'orologio, e ogni mezzo minuto un ridisegno («da 4 min», «tra 15 h» si aggiornano
-// da soli, senza nuove letture). Girano solo a pagina visibile.
-let timer = []
-function avviaTimer() {
-  fermaTimer()
-  timer = [setInterval(orologio, 1000), setInterval(disegna, 30_000)]
+
+const pannello = Date.now() + ':' + Math.random()
+function inviaVisibilita(visibile) {
+  return api.plugin.request('regia.visibile', { visibile, id: pannello }).catch(() => {})
 }
-function fermaTimer() {
-  for (const t of timer) clearInterval(t)
-  timer = []
+
+function sincronizzaTimer() {
+  if (nascosto) {
+    if (timerDisegna) { clearInterval(timerDisegna); timerDisegna = 0 }
+    if (timerOrologio) { clearInterval(timerOrologio); timerOrologio = 0 }
+    return
+  }
+  // «da 4 min», «tra 15 h»: si aggiornano da soli, senza nuove letture.
+  if (!timerDisegna) timerDisegna = setInterval(disegna, 30_000)
+  if (!timerOrologio) timerOrologio = setInterval(orologio, 1000)
 }
-function cambiaVisibilita() {
-  nascosta = document.visibilityState === 'hidden'
-  document.documentElement.classList.toggle('nascosta', nascosta)
-  if (nascosta) return fermaTimer()
-  avviaTimer()
+
+function sincronizzaVisibilita() {
+  const oraNascosto = Boolean(document.hidden)
+  if (oraNascosto === nascosto) return
+  nascosto = oraNascosto
+  animazioni(quadro)
+  sincronizzaTimer()
+  if (nascosto) {
+    void inviaVisibilita(false)
+    return
+  }
   orologio()
-  if (arretrato) {
-    arretrato = false
-    void carica()
-  } else disegna()
+  void inviaVisibilita(true)
+  void carica('regia.quadro')
 }
-document.addEventListener('visibilitychange', cambiaVisibilita)
-orologio()
-if (!nascosta) avviaTimer()
-document.documentElement.classList.toggle('nascosta', nascosta)
+
+api.plugin.on('regia.cambiato', () => {
+  if (nascosto || document.hidden) return
+  void carica()
+})
+
+// Quando il pannello non è visibile (scheda cambiata, finestra minimizzata, schermo spento) entra subito in pausa.
+// window.blur da solo non mette in pausa se document.hidden è false, così il pannello resta vivo mentre si usa la chat accanto.
+document.addEventListener('visibilitychange', sincronizzaVisibilita)
+window.addEventListener('pageshow', sincronizzaVisibilita)
+window.addEventListener('pagehide', () => {
+  nascosto = true
+  animazioni(quadro)
+  sincronizzaTimer()
+  void inviaVisibilita(false)
+})
 
 // ---------- la lingua: l'interruttore «EN / 中文» della barra ----------
 // Le parole fisse della pagina (index.html le ha in inglese) e l'interruttore si riscrivono a ogni cambio di lingua; il
@@ -968,17 +1058,21 @@ async function cambiaLingua(scelta) {
 // altrove (un'altra finestra del pannello) arriva da sola: il CSS cambia subito e, se il riquadro «[ prefs ]» è aperto,
 // la sezione «colors» si ridisegna col radio giusto. Uno storage lento non tiene fermo il primo disegno più di 400 ms.
 const colori = avviaColori(api, { cambiato: () => prefs?.ridisegna() })
+// Primo fotogramma istantaneo dalla cache (SWR): prima localStorage sincrono, poi storage del plugin come ripiego.
+applicaCache(leggiCacheLocale())
+if (api.storage?.get) {
+  try {
+    void Promise.resolve(api.storage.get(CHIAVE_CACHE))
+      .then((salvato) => { applicaCache(salvato) })
+      .catch(() => {})
+  } catch {
+    // Lo storage non risponde: si attende il quadro dal worker.
+  }
+}
 // Lo stesso per la lingua scelta: se il worker tarda, si parte da quella del browser o del sistema, e la sua arriva dopo.
 await Promise.race([Promise.all([colori.pronto, lingue.pronto]), new Promise((fatto) => setTimeout(fatto, 400))])
 
 // Le corsie richiuse l'ultima volta.
-try {
-  const salvate = await api.storage?.get(CHIAVE_CHIUSE)
-  if (Array.isArray(salvate)) scelte.chiuse = salvate.filter((p) => typeof p === 'string').slice(0, 60)
-} catch {
-  // Lo storage non risponde: le corsie partono tutte aperte.
-}
-
 // Il tasto «[ prefs ]» della barra: una sezione per argomento (prefs.js), ognuna con le sue preferenze salvate.
 const sezModelli = await sezioneModelli({ storage: api.storage, cambiate: (p, daFuori) => { prefModelli = p; disegna(); if (daFuori) prefs?.ridisegna() } })
 prefModelli = sezModelli.pref
@@ -998,7 +1092,15 @@ const coloriPref = {
     return true
   }
 }
-prefs = montaPrefs({ tasto: $('prefs'), riquadro: $('pref-riquadro'), sezioni: [sezModelli.sezione, coloriPref] })
+prefs = montaPrefs({ tasto: $('prefs'), riquadro: $('pref-riquadro'), sezioni: [sezModelli.sezione, coloriPref, { id: 'queue', disegna: () => V.queuePrefs(quadro) }] })
 
 // Il pannello si apre sempre sulla Panoramica: il diagramma dei flussi è la prima cosa che si vede.
-await carica()
+animazioni(quadro)
+sincronizzaTimer()
+if (nascosto) {
+  void inviaVisibilita(false)
+} else {
+  orologio()
+  void inviaVisibilita(true)
+  await carica()
+}

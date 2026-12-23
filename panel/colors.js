@@ -1,4 +1,4 @@
-// I template di colore del pannello: Classic (quello di sempre, in regia.css), Orca, Terminal e High contrast
+// I template di colore del pannello: Classic (quello di sempre, in regia.css), Orca e High contrast
 // (in colors.css). Il template scelto sta su <html> come `data-colori`; il CSS fa il resto, quindi il cambio si
 // vede subito, senza ricaricare.
 //
@@ -13,7 +13,7 @@
 // Pura all'import, come viste.js: niente DOM e niente `orca` finché non si chiama `avviaColori`.
 
 /** I template, nell'ordine del menu. */
-export const COLORI = ['classic', 'orca', 'terminal', 'contrast']
+export const COLORI = ['classic', 'orca', 'contrast']
 /** Il template di chi non ne ha scelto uno: quello di sempre, così chi aggiorna non vede cambiare niente. */
 export const COLORI_PREDEFINITI = 'classic'
 /** La chiave nello storage del plugin. */
@@ -65,6 +65,7 @@ export function avviaColori(api, { radice = globalThis.document?.documentElement
     try {
       const v = await api?.storage?.get?.(CHIAVE_COLORI)
       if (coloreValido(v)) return v
+      if (v === 'terminal') await api.storage.set(CHIAVE_COLORI, COLORI_PREDEFINITI)
     } catch {
       // Lo storage non risponde: il template di sempre.
     }

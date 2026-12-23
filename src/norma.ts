@@ -140,6 +140,14 @@ export function richiestaScelta(x: unknown): import('./protocol').RichiestaScelt
   return { item, evento, q: q as number, o: o as number }
 }
 
+/** Anche sotto una voce collegata, una domanda aperta non perde la risposta già inviata. */
+export function domandeAperte(q: Quadro): string[] {
+  const c = q.coda
+  return q.bot.filter((b) => !b.soloMotore && (c.diTutti || b.nome === c.bot)).flatMap((b) =>
+    b.item.filter((i) => i.stato === 'needs_you' && i.domanda?.evento)
+      .map((i) => (c.diTutti ? b.id + ':' : '') + i.uid + ':' + i.domanda!.evento + ':'))
+}
+
 /**
  * Le scelte inviate che valgono ancora, dentro questo quadro: la voce aspetta ancora una risposta con la
  * stessa domanda. Quando il bot l'ha presa (l'item è passato in corso) o ha chiesto altro, la scelta si dimentica.
@@ -147,10 +155,10 @@ export function richiestaScelta(x: unknown): import('./protocol').RichiestaScelt
  */
 export function scelteVive(inviate: unknown, q: Quadro): Record<string, import('./protocol').SceltaInviata> {
   if (!inviate || typeof inviate !== 'object') return {}
-  const vive = new Set(q.coda.voci.filter((v) => v.stato === 'needs_you' && v.domanda?.evento).map((v) => `${v.uid}:${v.domanda?.evento}:`))
+  const vive = domandeAperte(q)
   const fuori: Record<string, import('./protocol').SceltaInviata> = {}
   for (const [chiave, s] of Object.entries(inviate as Record<string, any>)) {
-    if (![...vive].some((v) => chiave.startsWith(v)) || !Number.isInteger(s?.o) || typeof s?.quando !== 'number') continue
+    if (!vive.some((v) => chiave.startsWith(v)) || !Number.isInteger(s?.o) || typeof s?.quando !== 'number') continue
     fuori[chiave] = { o: s.o, quando: s.quando, ...(typeof s.server === 'string' && s.server ? { server: s.server } : {}) }
   }
   return fuori
@@ -721,6 +729,35 @@ export function botUnici(bots: Grezzo[]): Grezzo[] {
 /** Chi ha scritto un messaggio, da come comincia. Vuoto: non si sa. */
 const firmaDi = (m: Grezzo): string => EDIZIONE.firme?.find((f) => String(m.body ?? '').startsWith(f.inizio))?.nome ?? ''
 
+const reviewCard = (b: Grezzo, i: Grezzo): boolean =>
+  b.name === '章鱼' && i.title === '等待卡片检查结果（给 Regia 队列页读）'
+  && (!i.owner || (i.owner.botId === b.id && i.owner.name === b.name))
+
+// Read the complete description only here. Never put the report itself in snapshots or the panel cache.
+type ReviewReport = { reviewedAt: number; items: Record<string, Grezzo> }
+function reviewItems(description: unknown): ReviewReport | null {
+  if (typeof description !== 'string') return null
+  const block = /^```json\s*\n([\s\S]*?)\n```\s*$/m.exec(description)
+  if (!block) return null
+  try {
+    const data = JSON.parse(block[1])
+    const reviewedAt = typeof data?.reviewedAt === 'string' ? Date.parse(data.reviewedAt) : NaN
+    if (data?.version === 1 && Number.isFinite(reviewedAt) && data.items && typeof data.items === 'object'
+      && !Array.isArray(data.items)) return { reviewedAt, items: data.items }
+  } catch { /* A broken report is not a reason to hide a card. */ }
+  return null
+}
+
+function currentReview(report: ReviewReport | null | undefined, i: Grezzo): import('./protocol').Review | null {
+  if (!report) return null
+  const r = report.items[i.number]
+  if (i.status !== 'waiting' || !Number.isSafeInteger(i.updatedAt) || i.updatedAt <= 0 || r?.updatedAt !== i.updatedAt
+    || !['check', 'external', 'scheduled'].includes(r.verdict) || typeof r.reason !== 'string'
+    || (r.verdict === 'check' && !r.reason.trim()) || (r.who !== undefined && typeof r.who !== 'string')
+    || (r.next !== undefined && typeof r.next !== 'string')) return null
+  return { reviewedAt: report.reviewedAt, updatedAt: r.updatedAt, verdict: r.verdict, reason: corto(r.reason, 80), who: corto(r.who, 80), next: corto(r.next, 80) }
+}
+
 export function normaCli(grezza: CliGrezza, casa = ''): ParteCli {
   const grezzi = botUnici(grezza.bots ?? [])
   // Due bot con lo stesso nome su computer diversi si confonderebbero (il nome lega schede, sessioni e voci): quello
@@ -752,6 +789,16 @@ export function normaCli(grezza: CliGrezza, casa = ''): ParteCli {
 
   // Di un server acceso che non risponde restano a schermo gli ultimi dati letti: i suoi bot lo dicono.
   const muti = new Set((grezza.server ?? []).filter((s) => s.letto && !s.ok).map((s) => s.via))
+  // Gli URL identici hanno lo stesso indice solo in questa lettura: nel quadro non viaggia l'indirizzo.
+  const reviews = new Map<string, ReviewReport | null>()
+  for (const b of grezzi) {
+    if (b.name !== '章鱼') continue
+    const host = b.server ? serverDi(b)?.via : ''
+    if (host == null) continue
+    const reports = (grezza.perBot[String(b.id)]?.item?.items ?? []).filter((i: Grezzo) => reviewCard(b, i))
+    if (reports.length === 1) reviews.set(host, reviewItems(reports[0].description))
+  }
+  const indirizzi = new Map<string, number>()
   const bot: Bot[] = grezzi.map((b) => {
     const nome = nomeDi(b)
     const suoServer = serverDi(b)
@@ -759,12 +806,25 @@ export function normaCli(grezza: CliGrezza, casa = ''): ParteCli {
     const dati = grezza.perBot[String(b.id)] ?? {}
     const chat: Grezzo[] = dati.chat?.chats ?? []
     for (const c of chat) chatDi.set(String(c.id), nome)
-    const item = (dati.item?.items ?? []).map((i: Grezzo) => {
+    const report = server && !server.via ? undefined : reviews.get(server?.via ?? '')
+    const item = (dati.item?.items ?? []).filter((i: Grezzo) => !reviewCard(b, i)).map((i: Grezzo) => {
+      const review = currentReview(report, i)
       const domanda = normaDomanda(i.question, casa)
       const creaBot = offertaCreaBot(i, domanda, String(b.name ?? ''))
       // Il titolo della chat serve solo da indizio nell'avviso «Create bot»: le altre voci non lo portano.
       const chatTitolo = creaBot ? corto(i.chat?.title, 120, casa) : ''
-      const consegne = (i.links ?? []).map((l: Grezzo) => {
+      const links = Array.isArray(i.links) ? i.links.filter(Boolean) : []
+      const attesa = corto(i.wait?.text || i.waitingNote || i.note, 140, casa)
+      const inBackground = i.status === 'waiting' && (/^(?:进行中\s*[（(]后台自动跑[）)]|后台正在跑\s*[（(]非干等[）)])/.test(attesa)
+        || links.some((l: Grezzo) => l.kind === 'dispatch' && l.state === 'working'))
+      const refs = riferimenti(String(i.title ?? ''))
+      for (const l of links) {
+        const url = typeof l === 'string' ? l : l.url || l.webUrl || l.href || l.ref
+        if (typeof url !== 'string' || !/^https?:\/\/[^/\s?#@]+\/(?:[^/\s?#]+\/){2,}(?:-\/(?:merge_requests|issues)|pull|issues)\/[1-9]\d*\/?$/.test(url)) continue
+        if (!indirizzi.has(url)) indirizzi.set(url, indirizzi.size)
+        refs.push('url:' + indirizzi.get(url))
+      }
+      const consegne = links.filter((l: Grezzo) => typeof l === 'object' && (!l.kind || l.kind === 'dispatch')).map((l: Grezzo) => {
         if (l.ref) consegnaDi.set(String(l.ref), { bot: nome, titolo: String(l.title ?? '') })
         // Il worker della consegna, per id della consegna: un abbinamento esatto.
         const m = l.ref ? modelli.perConsegna.get(String(l.ref)) : undefined
@@ -783,10 +843,15 @@ export function normaCli(grezza: CliGrezza, casa = ''): ParteCli {
         numero: Number(i.number) || 0,
         titolo: corto(i.title, 140, casa),
         stato: String(i.status ?? ''),
+        ...(attesa ? { attesa } : {}),
+        ...(inBackground ? { inBackground } : {}),
+        riferimenti: refs,
         domanda,
         ...(creaBot ? { creaBot } : {}),
         ...(chatTitolo ? { chatTitolo } : {}),
         consegne,
+        ...(review ? { review } : {}),
+        ...(Number.isSafeInteger(i.updatedAt) && i.updatedAt > 0 ? { updatedAt: i.updatedAt } : {}),
         ultimaAttivita: ms(i.lastActivityAt),
         nato: ms(i.createdAt)
       }
@@ -1075,6 +1140,7 @@ export function ufficioDaSchede(schede: Scheda[]): Progetto[] {
       const bot = diBot && !g.worker
       p.agenti.push({
         nome: (bot && s.bot) || g.titolo || s.nome,
+        ...(!bot && s.nome ? { spazio: s.nome, attivita: s.ultimaAttivita } : {}),
         bot,
         stato: g.stato === 'finito' ? 'fermo' : g.stato,
         dettaglio: g.cosaFa,
@@ -1451,6 +1517,77 @@ function chiLavora(item: Bot['item'][number], progetti: Progetto[], progetto: st
   return `project ${p.nome}: ${n} ${n === 1 ? 'agent' : 'agents'}, ${lavorano ? `${lavorano} working` : 'idle'}`
 }
 
+/** Solo riferimenti espliciti nel titolo, prima del taglio a 140 caratteri. Mai nel testo della domanda o nelle note. */
+function riferimenti(titolo: string): string[] {
+  const refs: string[] = []
+  for (const [, n] of titolo.matchAll(/(?<![\w./-])item[:#]([1-9]\d*)\b/gi)) refs.push('item:' + n)
+  for (const [, repo, tipo, n] of titolo.matchAll(/(?<![\w./-])([a-z][\w.-]*)([!#])([1-9]\d*)\b/gi)) {
+    const nome = repo.toLowerCase()
+    if (nome !== 'item') refs.push(nome + tipo + n)
+  }
+  return refs
+}
+
+const PESO_FASCIA = { azione: 0, corso: 1, esterna: 2 }
+
+/** Union-find: se A cita B e B cita C, anche C resta sotto la stessa voce. Ogni server ha il suo spazio di nomi. */
+function raggruppa(righe: { b: Bot; i: Bot['item'][number]; v: VoceCoda }[]): VoceCoda[] {
+  const padri = righe.map((_, n) => n)
+  const radice = (n: number): number => {
+    while (padri[n] !== n) {
+      padri[n] = padri[padri[n]]
+      n = padri[n]
+    }
+    return n
+  }
+  const prima = new Map<string, number>()
+  const aliases = new Map<string, number | null>()
+  righe.forEach(({ b, i }, n) => {
+    if (b.server && !b.server.via) return
+    const refs = [...(i.riferimenti ?? riferimenti(i.titolo))]
+    if (i.numero > 0) refs.push('item:' + i.numero)
+    for (const ref of refs) {
+      const k = JSON.stringify([b.server?.via, ref])
+      const altra = prima.get(k)
+      if (altra !== undefined) {
+        padri[radice(n)] = radice(altra)
+        continue
+      }
+      prima.set(k, n)
+      // Accept a short reference only for a single matching long name on this host.
+      const match = /-(server|runtime|cli|ios|agent-app|admin-platform)([!#]\d+)$/.exec(ref)
+      if (match) {
+        const short = match[1] === 'admin-platform' ? 'admin' : match[1]
+        const alias = JSON.stringify([b.server?.via, short + match[2]])
+        aliases.set(alias, aliases.has(alias) ? null : n)
+      }
+    }
+  })
+  for (const [key, n] of aliases) {
+    const other = prima.get(key)
+    if (other !== undefined && n !== null) padri[radice(n)] = radice(other)
+  }
+  const gruppi = new Map<number, typeof righe>()
+  righe.forEach((r, n) => {
+    const id = radice(n)
+    const gruppo = gruppi.get(id)
+    if (gruppo) gruppo.push(r)
+    else gruppi.set(id, [r])
+  })
+  return [...gruppi.values()].map((gruppo) => {
+    gruppo.sort(({ v: a }, { v: b }) => Number(b.stato === 'needs_you') - Number(a.stato === 'needs_you')
+      || PESO_FASCIA[a.fascia] - PESO_FASCIA[b.fascia] || (b.da ?? 0) - (a.da ?? 0) || a.numero - b.numero)
+    const [{ v }, ...altre] = gruppo
+    if (altre.length) v.collegate = altre.map(({ b, v: { numero, bot, stato, titolo } }) => {
+      const percorso = b.sessione?.percorso || b.casaPercorso || null
+      const server = b.server?.via
+      const chat = percorso || server ? { percorso, terminale: null, ...(server ? { server, bot: b.id } : {}) } : null
+      return { numero, bot, stato, titolo, chat }
+    })
+    return v
+  })
+}
+
 /**
  * La coda. Con un bot scelto nelle impostazioni sono i suoi item, e solo i suoi, in corsie per progetto.
  * Senza una scelta sono gli item aperti di tutti i bot, in corsie per bot (`diTutti`): il plugin funziona
@@ -1463,15 +1600,21 @@ export function componiCoda(bot: Bot[], progetti: Progetto[], o: Opzioni = opzio
   const lead = orchestratoreTra(bot, o.codaBot, o)
   const diTutti = !o.codaBot.trim()
   const stasera = fineGiorno(adesso)
-  // Gli item chiusi non stanno in coda: di un bot scelto arrivano già solo gli aperti, di tutti si filtrano.
-  const aperto = (stato: string): boolean => stato !== 'done' && stato !== 'closed'
+  // Gli item chiusi non partecipano nemmeno ai raggruppamenti.
+  const aperto = (stato: string): boolean => !['done', 'closed', 'cancelled', 'canceled'].includes(stato)
   const di = diTutti ? bot.filter((b) => !b.soloMotore) : lead ? [lead] : []
-  const voci = di
-    .flatMap((b) => b.item.filter((i) => !diTutti || aperto(i.stato)).map((i) => ({ b, i })))
+  const righe = di
+    .flatMap((b) => b.item.filter((i) => aperto(i.stato)).map((i) => ({ b, i })))
     .map(({ b, i }) => {
       const t = leggiTitolo(i.titolo, adesso, o)
       const oggi = t.priorita === 0 || (t.scadenza !== null && t.scadenza <= stasera)
-      return {
+      const azione = oggi || i.stato === 'needs_you' || i.stato === 'blocked'
+      const v: VoceCoda = {
+        fascia: azione ? 'azione' : i.stato === 'in_progress' || i.inBackground ? 'corso' : 'esterna',
+        attesa: i.attesa ?? '',
+        ...(i.updatedAt ? { updatedAt: i.updatedAt } : {}),
+        ...(i.review ? { review: i.review } : {}),
+        ...(i.inBackground ? { inBackground: true } : {}),
         // Due bot possono avere un item con lo stesso uid: con tutti in coda la chiave porta anche il bot.
         uid: diTutti ? `${b.id}:${i.uid}` : i.uid,
         numero: i.numero,
@@ -1495,8 +1638,13 @@ export function componiCoda(bot: Bot[], progetti: Progetto[], o: Opzioni = opzio
         bot: b.nome,
         ...(b.server ? { server: b.server } : {})
       }
+      return { b, i, v }
     })
+  const voci = raggruppa(righe)
     .sort((x, y) => x.priorita - y.priorita || (PESO_CODA[x.stato] ?? 3) - (PESO_CODA[y.stato] ?? 3) || senzaFine(x.scadenza) - senzaFine(y.scadenza) || x.numero - y.numero)
+  // Overview groups related work; Queue must keep each actionable card independently reachable.
+  const principali = new Set(voci)
+  const altre = righe.map(({ v }) => v).filter((v) => !principali.has(v))
   const daDecidere = voci.filter((v) => v.stato === 'needs_you')
   const decidi = [...daDecidere]
     .sort((x, y) => x.priorita - y.priorita || senzaFine(x.scadenza) - senzaFine(y.scadenza) || senzaFine(x.nato) - senzaFine(y.nato) || x.numero - y.numero)
@@ -1509,10 +1657,11 @@ export function componiCoda(bot: Bot[], progetti: Progetto[], o: Opzioni = opzio
     // Di tutti: c'è se c'è almeno un bot letto dalla CLI. Di uno: se quel bot c'è.
     presente: diTutti ? di.length > 0 : Boolean(lead) && !lead?.soloMotore,
     voci,
+    ...(altre.length ? { altre } : {}),
     aspettano: daDecidere.length,
     decidi,
     oggi: voci.filter((v) => v.oggi).length,
-    inCorso: voci.filter((v) => v.stato === 'in_progress').length,
+    inCorso: voci.filter((v) => v.fascia === 'corso').length,
     // Le corsie per bot restano nell'ordine in cui Orca elenca i bot.
     progetti: diTutti ? [...new Set(voci.map((v) => v.progetto))].sort((x, y) => di.findIndex((b) => b.nome === x) - di.findIndex((b) => b.nome === y)) : ordinaProgetti(voci.map((v) => v.progetto), o.corsie)
   }

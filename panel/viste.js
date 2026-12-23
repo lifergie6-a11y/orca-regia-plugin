@@ -180,7 +180,7 @@ export function fonti(q, ora) {
   const f = q.fonti
   const righe = []
   const eta = Math.max(0, Math.round((ora - q.quando) / 1000))
-  if (eta > 30) righe.push(T.fonti.notUpdating(fa(q.quando, ora)))
+  if (eta > 60) righe.push(T.fonti.notUpdating(fa(q.quando, ora)))
   if (!f.cli.ok) righe.push(f.cli.quando ? T.fonti.botsCliStale(fa(f.cli.quando, ora)) : f.motore.spento ? T.fonti.botsCliDown : T.fonti.botsCliOnlyState)
   // Un server abbinato acceso nel menu che non risponde si segnala: quello che ha resta com'era.
   // Con «tutti» accesi, uno che non risponde e di cui a schermo non c'è niente (spento, o mai raggiunto) non è un allarme.
@@ -438,11 +438,11 @@ export function piede(q) {
   return `<button type="button" class="vai-coda"${azVai('coda')} title="${T.piede.goTo(laCoda(q.coda))}">${coda}</button> · ${plurale(c.agenti, ...T.n.agent)} · ${T.piede.working(c.lavoro)}${q.fonti.motore.spento ? '' : ` · ${plurale(q.incroci.length, ...T.n.overlap)}`}`
 }
 
-/** Il numero sulla scheda «Coda» conta le cose di «Decidi adesso», come la barra di stato: in ambra se ce ne sono. */
-export function schede(q) {
+// Le vecchie istantanee power.3 non hanno la fascia: non nascondere le decisioni mentre arriva il quadro nuovo.
+export function schede(q, queue = queueGroups(q, q.quando)) {
   return [
     ['panoramica', T.schede.overview, q.bot.length, ''],
-    ['coda', T.schede.queue, q.coda.decidi.length, q.coda.decidi.length ? 'aspetta' : ''],
+    ['coda', T.schede.queue, queue.count || null, queue.count ? 'aspetta' : ''],
     ['flussi', T.schede.flows, q.messaggi.length, ''],
     ['ufficio', T.schede.office, contiTabellone(q).agenti, ''],
     ...CTX.schede(q),
@@ -1369,14 +1369,12 @@ export function diagramma(q, ora, vista = {}) {
     ${comeSiLegge(T.diagramma.help(f.diTutti ? '' : T.diagramma.helpMsg(e(f.lead))))}`
 }
 
-// ---------- la coda: «Decidi adesso», i contatori, le corsie (per progetto, o per bot) ----------
+// ---------- la coda: azioni, lavori e attese esterne ----------
 // Pallino, progetto, testo e scadenza di ogni voce li ha già letti il worker dal titolo (src/norma.ts).
 // Qui si disegna. Le opzioni di una domanda sono tasti: un clic manda la scelta al bot scelto nel menu
 // «Send choices to», mai da solo; senza un bot copia la risposta e apre la chat del bot che ha chiesto.
 const LETTERE = 'ABCDEFGH'
 const PRIORITA = T.coda.priority
-const STATO_BREVE = vive(() => ({ needs_you: ['aspetta', T.stato.waitingOnYou], in_progress: ['lavoro', T.stato.inProgress], planned: ['previsto', T.stato.planned] }))
-const nomeCorsia = (p) => p || T.coda.noProject
 
 /** Il pallino della priorità: il colore, e una forma diversa per i due estremi (P0 con l'anello, P3 vuoto). */
 const pallino = (v) => {
@@ -1404,9 +1402,6 @@ const scadenza = (v, ora) => {
   const s = scadenzaUmana(v, ora)
   return s ? `<span class="scad ${s.tono}" title="${T.scad.due(e(giornoOra(v.scadenza, ora).replace(/ ?23:59$/, '') || T.scad.today))}">${e(s.testo)}</span>` : ''
 }
-/** L'età di una voce: da quando è nata (o, se non si sa, dall'ultima attività). */
-const eta = (v, ora) => (v.nato || v.da ? durata((ora - (v.nato || v.da)) / 1000) : '')
-
 /** Le domande di una voce: `domande` dal worker. */
 const quesitiDi = (v) => (v.domanda && Array.isArray(v.domanda.domande) ? v.domanda.domande : [])
 
@@ -1508,7 +1503,7 @@ function domanda(v, dove, esiti, bot, verso) {
         return `<button type="button" class="scelta${si ? ' si' : ''}${premuta ? ` premuta ${suo.stato}` : ''}" data-scelta="${e(v.uid)}" data-evento="${e(d.evento)}" data-q="${q}" data-o="${i}"${bot ? '' : verso.azione} data-k="scelta:${dove}:${e(v.uid)}:${q}:${i}" title="${e(dice)}"${spento ? ' disabled' : ''}${premuta ? ' aria-current="true"' : ''}><b class="lettera" aria-hidden="true">${LETTERE[i] || '·'}</b><span class="op-testo">${e(o.etichetta)}${o.dettaglio ? `<span class="spiega">${e(o.dettaglio)}</span>` : ''}</span>${suo && suo.stato === 'inviata' ? '<span class="spunta" aria-hidden="true">✓</span>' : si ? `<span class="consigliata">${T.coda.recommended}</span>` : ''}</button>`
       })
       const nota = x.multi ? `<p class="muto nota-multi">${bot ? T.coda.pickManyEach(e(bot)) : T.coda.pickMany}</p>` : ''
-      return `<div class="quesito" role="group" aria-label="${e(x.chiede)}"><p class="chiede">${molti ? `<b class="num">${q + 1}.</b> ` : ''}${e(x.chiede)}</p>${tasti.length ? `<div class="scelte">${tasti.join('')}</div>${nota}` : ''}${fatti.map((es) => esitoScelta(es, x.opzioni[es.o], bot || '', chi)).join('')}</div>`
+      return `<div class="quesito" role="group" aria-label="${e(x.chiede)}">${molti ? `<p class="chiede"><b class="num">${q + 1}.</b> ${e(x.chiede)}</p>` : ''}${tasti.length ? `<div class="scelte">${tasti.join('')}</div>${nota}` : ''}${fatti.map((es) => esitoScelta(es, x.opzioni[es.o], bot || '', chi)).join('')}</div>`
     })
     .join('')}</div>`
 }
@@ -1536,122 +1531,147 @@ const versoChat = (q, v) => {
   return { azione: azApri(chat, 'bot:' + nome), dice: chat ? T.coda.answerIn(nome) : T.coda.goCard(nome), inOrca: Boolean(chat) }
 }
 
-/**
- * Una decisione in cima: la testa (progetto, scadenza, titolo) è un tasto che apre la chat del bot, sotto
- * ci sono le domande coi loro tasti, in fondo il link alla chat. Una carta senza opzioni lo mostra sempre.
- */
-function decisione(v, ora, verso, esiti, bot, lavora = '') {
-  const da = eta(v, ora)
-  const conTasti = quesitiDi(v).some((x) => x.opzioni.length)
-  return `<li class="dec p${v.priorita}${conTasti ? ' con-tasti' : ''}"><button type="button" class="dec-tasto"${verso.azione} data-k="dec:${e(v.uid)}" title="${e(verso.dice)}">
-    <span class="dec-testa">${pallino(v)}<span class="prog taglia">${e(nomeCorsia(v.progetto))}</span>${scadenza(v, ora)}${vecchioSu(v)}</span>
-    <span class="dec-cosa">${e(v.testo)}</span>
-  </button>
-  <div class="dec-domande">${domanda(v, 'dec', esiti, bot, verso)}</div>
-  <div class="dec-piede">${da ? `<span class="muto num">${T.coda.open(da)}</span>` : ''}${lavora}<button type="button" class="va collega"${verso.azione} data-k="va:${e(v.uid)}">${e(verso.dice)} ›</button></div></li>`
+export function queuePrefs(q) {
+  if (!q) return ''
+  const c = q.coda, t = T.coda, bot = botScelte(q)
+  const nota = q.invioScelte?.suo && !EDIZIONE.scelteAllaCoda ? t.choicesGoOwner : bot ? t.choicesGo(e(bot)) : q.invioScelte?.manca ? t.choicesBotMissing(e(q.invioScelte.manca)) : t.readOnly(c.diTutti ? t.theBot : e(c.bot))
+  return menuScelte(q) + '<p class="pref-n">' + nota + ' ' + t.followUpHint + '</p>'
 }
 
-/** Una voce in corsia: pallino, testo senza il progetto, stato breve, età, scadenza. Un clic apre la domanda. */
-function voceCorsia(v, ora, aperta, verso, esiti, bot, lavora = '') {
-  const [k, testo] = STATO_BREVE[v.stato] || [chiave((STATO_ITEM[v.stato] || ['fermo'])[0]), (STATO_ITEM[v.stato] || [0, v.stato])[1]]
-  const da = eta(v, ora), id = `task-${v.numero}`
-  return `<li class="voce p${v.priorita}${v.conPallino || v.priorita < 3 ? '' : ' grigia'}${aperta ? ' aperta' : ''}"><button type="button" class="voce-testa" data-voce="${e(v.uid)}" data-k="voce:${e(v.uid)}" aria-expanded="${aperta ? 'true' : 'false'}" aria-controls="${id}">${pallino(v)}<span class="cosa">${e(v.testo)}</span><span class="sotto"><span class="st c-${k}">${e(testo)}</span>${da ? `<span class="num">${T.coda.open(da)}</span>` : ''}${scadenza(v, ora)}${vecchioSu(v)}${lavora}</span></button>
-    <div class="dettaglio" id="${id}"${aperta ? '' : ' hidden'}>${domanda(v, 'voce', esiti, bot, verso)}${v.chi ? `<div class="muto">${e(v.chi)}</div>` : ''}<button type="button" class="collega"${verso.azione}>${e(verso.dice)} ›</button></div></li>`
+const statoVoce = (v) => v.inBackground ? T.coda.auto : STATO_ITEM[v.stato]?.[1] || T.coda.pending
+function collegate(v) {
+  return (v.collegate || []).map((x) => `<button type="button" class="collega collegata"${azApri(x.chat, 'bot:' + x.bot)}>#${x.numero} · ${e(x.bot)} · ${e(statoVoce(x))} · ${e(x.titolo)} ›</button>`).join('')
 }
 
-const FILTRI = { oggi: (v) => v.oggi, decidere: (v) => v.stato === 'needs_you', corso: (v) => v.stato === 'in_progress' }
-const NIENTE = T.coda.nothing
-
-/**
- * Le corsie: le voci raggruppate per progetto, nell'ordine deciso dal worker, già in ordine di priorità.
- * `filtro` è «oggi», «decidere», «corso» o niente; `progetto` tiene una corsia sola (undefined: tutte).
- */
-export function corsie(c, filtro = '', progetto = undefined) {
-  const passa = FILTRI[filtro] || (() => true)
-  return (c.progetti || [])
-    .filter((p) => progetto === undefined || p === progetto)
-    .map((p) => {
-      const tutte = c.voci.filter((v) => v.progetto === p)
-      return { progetto: p, nome: nomeCorsia(p), aperti: tutte.length, voci: tutte.filter(passa) }
-    })
-    .filter((x) => x.voci.length)
-}
-
-/** I tre contatori: oggi, da decidere, in corso. Si premono: filtrano le corsie. */
-function contatori(c, filtro) {
-  const uno = (id, n, nome, k) => `<button type="button" class="conto-coda c-${k}${n ? '' : ' zero'}" data-filtro-coda="${filtro === id ? '' : id}" data-k="conto:${id}" aria-pressed="${filtro === id}" title="${filtro === id ? T.coda.clearFilter : T.coda.showOnly}"><b class="num">${n}</b><span>${nome}</span></button>`
-  return `<div class="conti" role="group" aria-label="${T.coda.threeNumbers}">${uno('oggi', c.oggi, T.coda.today, 'p0')}${uno('decidere', c.aspettano, T.coda.toDecide, 'aspetta')}${uno('corso', c.inCorso, T.stato.inProgress, 'lavoro')}</div>`
-}
-
-/**
- * La vista «Coda». Dall'alto: «Decidi adesso» (al massimo cinque), i tre contatori, i filtri, le corsie.
- * `vista`: filtro («oggi», «decidere», «corso»), progetto (una corsia sola), chiuse (le corsie richiuse,
- * ricordate nello storage del plugin), aperte (le voci con la domanda aperta).
- */
-export function coda(q, ora, vista = {}) {
-  const c = q.coda
-  if (!c.presente) return `<p class="niente">${senzaCoda(q)}</p>`
-  if (!c.voci.length) return `<div class="quieto"><b>${T.coda.empty}</b><span>${c.diTutti ? T.coda.noBotItem : T.coda.botNothingPending(e(c.bot))}</span></div>${fuoriCoda(q)}`
-  const verso = (v) => versoChat(q, v)
-  // Su cosa gira il worker della consegna in corso, se ce n'è una (models.js).
-  const lavora = (v) => (v.lavora ? suCosa(v.lavora, q) : '')
-  // Le corsie sono i progetti letti dai titoli, oppure i bot quando la coda è di tutti.
-  const cosa = c.diTutti ? T.coda.bot : T.coda.project
-  const perUid = new Map(c.voci.map((v) => [v.uid, v]))
-  const prime = c.decidi.map((uid) => perUid.get(uid)).filter(Boolean)
-  const filtro = vista.filtro in FILTRI ? vista.filtro : ''
-  const progetto = typeof vista.progetto === 'string' && c.progetti.includes(vista.progetto) ? vista.progetto : undefined
-  const chiuse = new Set(vista.chiuse || []), aperte = new Set(vista.aperte || [])
-  const esiti = esitiDi(q, vista.esiti || {})
-  const bot = botScelte(q)
-  // Il bot che riceve la scelta su una voce: quello del menu, o con «the bot that asked» quello della voce.
-  const botDi = (v) => botScelte(q, v)
-  const fila = corsie(c, filtro, progetto)
-  const quante = fila.reduce((n, x) => n + x.voci.length, 0)
-
-  const decidi = prime.length
-    ? `<ol class="decidi">${prime.map((v) => decisione(v, ora, verso(v), esiti, botDi(v), lavora(v))).join('')}</ol>
-      <p class="sola-lettura muto">${q.invioScelte && q.invioScelte.suo && !EDIZIONE.scelteAllaCoda ? T.coda.choicesGoOwner : bot ? T.coda.choicesGo(e(bot)) : q.invioScelte && q.invioScelte.manca ? T.coda.choicesBotMissing(e(q.invioScelte.manca)) : T.coda.readOnly(c.diTutti ? T.coda.theBot : e(c.bot))}${c.aspettano > prime.length ? T.coda.otherWait(c.aspettano - prime.length) : ''}</p>`
-    : `<div class="quieto"><b>${T.coda.nothingToDecideToday}</b><span>${T.coda.whenChoice(c.diTutti ? T.coda.itShowsUp : T.coda.botPutsIt(e(c.bot)))}</span></div>`
-
-  const tasto = (id, nome, n) => `<button type="button" data-filtro-coda="${id}" data-k="filtro:${id || 'tutto'}" aria-pressed="${filtro === id && (id || progetto === undefined)}">${nome} <b class="num">${n}</b></button>`
-  const scelta = `<label class="scegli"><span class="suono">${c.diTutti ? T.coda.labelBot : T.coda.labelProject}</span><select data-filtro-progetto data-k="filtro:progetto"${progetto === undefined ? '' : ' class="scelto"'}><option value="·tutti"${progetto === undefined ? ' selected' : ''}>${T.coda.allOf(cosa)}</option>${c.progetti.map((p) => `<option value="${e(p)}"${p === progetto ? ' selected' : ''}>${e(nomeCorsia(p))} (${c.voci.filter((v) => v.progetto === p).length})</option>`).join('')}</select></label>`
-  const filtri = `<div class="filtri-coda" role="group" aria-label="${T.coda.filtersLabel}">${tasto('', T.coda.all, c.voci.length)}${tasto('decidere', T.coda.toDecide, c.aspettano)}${scelta}</div>`
-
-  const corsia = (x) => {
-    const chiusa = chiuse.has(x.progetto) && progetto === undefined
-    const urgenti = [0, 1].map((p) => [p, x.voci.filter((v) => v.priorita === p).length]).filter(([, n]) => n)
-    const id = 'corsia-' + (c.progetti.indexOf(x.progetto) + 1)
-    return `<section class="corsia${chiusa ? ' chiusa' : ''}"><h3><button type="button" class="corsia-testa" data-corsia="${e(x.progetto)}" data-k="corsia:${e(x.progetto)}" aria-expanded="${chiusa ? 'false' : 'true'}" aria-controls="${id}"><span class="apre" aria-hidden="true">${chiusa ? '▸' : '▾'}</span><span class="nome taglia">${e(x.nome)}</span>${urgenti.length ? `<span class="urgenti">${urgenti.map(([p, n]) => `<span class="u" title="${n} ${PRIORITA[p]}"><span class="pal p${p}" aria-hidden="true"></span><span class="num">${n}</span><span class="suono"> ${PRIORITA[p]}</span></span>`).join('')}</span>` : ''}<span class="quanti num" title="${plurale(x.aperti, ...T.n.openItem)}">${x.voci.length === x.aperti ? x.aperti : T.coda.nOf(x.voci.length, x.aperti)}</span></button></h3>
-      <ol class="voci" id="${id}"${chiusa ? ' hidden' : ''}>${x.voci.map((v) => voceCorsia(v, ora, aperte.has(v.uid), verso(v), esiti, botDi(v), lavora(v))).join('')}</ol></section>`
+/** Una riga per spazio, non per scheda. La sessione in attesa o al lavoro vince su una più recente ma ferma. */
+export function spaziAttivi(q, ora) {
+  const righe = []
+  for (const p of q.progetti) for (const a of p.agenti) {
+    if (a.bot || a.ruolo === 'worker' || p.nome === 'Bots') continue
+    const peso = a.stato === 'aspetta te' ? 0 : a.stato === 'al lavoro' ? 1 : 2
+    const da = a.attivita ?? a.da ?? (a.daSecondi != null ? q.quando - a.daSecondi * 1000 : null)
+    if (peso === 2 && (!da || ora - da > 48 * 3600_000)) continue
+    const id = JSON.stringify([a.server, a.cartella || a.terminale || [p.nome, a.nome]])
+    righe.push({ id, a, progetto: p.nome, peso, da })
   }
-  const vuoto = `<div class="quieto"><b>${NIENTE[filtro]}${progetto === undefined ? '' : T.coda.inLane(e(nomeCorsia(progetto)))}</b><span><button type="button" class="collega" data-filtro-coda="">${T.coda.showWhole}</button></span></div>`
+  righe.sort((x, y) => x.peso - y.peso || (y.da || 0) - (x.da || 0))
+  const visti = new Set()
+  return righe.filter(({ id }) => !visti.has(id) && visti.add(id))
+}
 
-  return `<div class="vcoda">
-    <section class="vc-decidi" id="decidi" tabindex="-1" aria-label="${T.coda.decideNow}">
-      <h2>${T.coda.decideNow}${prime.length ? ` <small class="num">${c.aspettano > prime.length ? T.coda.nOf(prime.length, c.aspettano) : prime.length}</small>` : ''}</h2>
-      ${decidi}
-      ${menuScelte(q)}
-    </section>
-    <section class="vc-tutto" aria-label="${T.coda.wholeBy(cosa)}">
-      ${contatori(c, filtro)}
-      <h2>${T.coda.by(cosa)} <small class="num">${filtro || progetto !== undefined ? T.coda.nOf(quante, c.voci.length) : `${c.voci.length} ${T.stato.open}`}</small></h2>
-      ${filtri}
-      <div class="corsie">${fila.map(corsia).join('') || vuoto}</div>
-      <p class="legenda-p muto" aria-hidden="true">${PRIORITA.map((t, p) => `<span><span class="pal p${p}"></span>${t}</span>`).join('')}</p>
-      ${fuoriCoda(q)}
-    </section>
+const arrow = '<span class="q-arrow" aria-hidden="true"></span>'
+const age = (ms, now) => ms ? ' · ' + durata(Math.max(0, now - ms) / 1000) : ''
+const queueRows = (q) => [...q.coda.voci, ...(q.coda.altre || [])]
+const receipt = (q, v, ora) => {
+  const key = JSON.stringify([v.server ? v.server.via : '', v.uid])
+  const r = q.receipts?.[key]
+  const version = v.stato === 'needs_you' ? v.domanda?.evento : String(v.updatedAt)
+  if (r?.until > ora && (r.version === version || r.state === 'failed' || (r.state === 'muted' && v.stato === 'waiting'))) return r
+}
+const pending = (r) => r?.state === 'undo' || r?.state === 'sending'
+
+function rigaSpazio({ a, progetto, da, id }, ora) {
+  const nome = a.spazio || a.nome || progetto
+  const target = versoAgente(a)
+  const label = a.domanda ? nome : T.coda.workspace
+  return `<div class="q-row"><button type="button" class="q-head" data-k="spazio:${e(id)}"${siApre(target) ? apri(target) : azVista('ufficio', '')}>
+    <span class="q-dot"></span><span><strong>${e(a.domanda || T.coda.reply(nome))}</strong><span class="q-note">${e(label)}${age(a.da || da, ora)}</span></span>${arrow}</button></div>`
+}
+
+function queueGroups(q, ora, vista = {}) {
+  const esiti = esitiDi(q, vista.esiti)
+  const mine = [], check = [], today = [], running = [], others = [], scheduled = []
+  const direct = spaziAttivi(q, ora).filter(({ peso }) => peso === 0)
+  for (const v of queueRows(q)) {
+    const r = receipt(q, v, ora)
+    if (v.stato === 'needs_you') {
+      const questions = quesitiDi(v)
+      // Keep outstanding subquestions and remaining options of a multi-select.
+      const answered = questions.length && questions.every((x, i) => x.opzioni.length &&
+        esitiDomanda(v, i, x, esiti).filter(s => s.stato === 'inviata').length === (x.multi ? x.opzioni.length : 1))
+      if (!answered || pending(r)) mine.push(v)
+    } else if (r?.state !== 'sent') {
+      if (v.oggi && v.stato !== 'waiting') today.push(v)
+      else if (v.stato === 'in_progress' || (v.inBackground && !v.review)) running.push(v)
+      else if (v.stato === 'waiting') {
+        if (v.review?.verdict === 'check' && r?.state !== 'muted') check.push(v)
+        else if (v.review?.verdict === 'scheduled') scheduled.push(v)
+        else others.push(v)
+      } else if (v.stato === 'planned' || v.stato === 'snoozed') scheduled.push(v)
+      else others.push(v)
+    }
+  }
+  const count = mine.filter(v => !pending(receipt(q, v, ora))).length + direct.length
+  return { count, mine, direct, check, today, running, others, scheduled, esiti }
+}
+
+function waitingNote(v, r) {
+  if (r?.state === 'muted') return T.coda.muted
+  const review = v.review
+  if (review?.verdict === 'check') return review.reason
+  const detail = review && [review.who ? T.coda.waitFor(review.who) : '', review.next ? T.coda.nextReview(review.next) : ''].filter(Boolean).join(' · ')
+  const note = detail || review?.reason || v.attesa || v.chi || `${v.bot} · ${statoVoce(v)}`
+  return note.length > 64 ? note.slice(0, 63) + '…' : note
+}
+
+function queueRow(v, group, q, ora, vista, esiti, auto) {
+  const t = T.coda, id = e(v.uid), r = receipt(q, v, ora)
+  const mine = group === 'mine', check = group === 'check'
+  const open = vista.aperte?.includes(v.uid) || (auto && vista.closed !== v.uid)
+  if (pending(r)) {
+    const text = r.kind === 'mute' ? t.muted : r.state === 'sending' ? t.sendingNow(r.bot) : r.kind === 'choice' ? t.sentChoice(r.bot) : t.told(r.bot)
+    return `<div class="q-row q-sent" role="status"><span>${e(text)}</span>${r.state === 'undo' ? `<button type="button" data-undo="${e(r.id)}" data-k="voce:${id}">${t.undo}</button>` : ''}</div>`
+  }
+  const name = mine ? v.domanda?.chiede || v.domanda?.contesto || v.testo : v.testo
+  const note = mine ? e(v.bot) + age(v.da || v.updatedAt || v.nato, ora) : group === 'running' ? e([v.bot, v.chi || statoVoce(v)].filter(Boolean).join(' · ')) : e(waitingNote(v, r))
+  const dot = mine || check ? `<span class="q-dot${check ? ' hollow' : ''}"></span>` : ''
+  const failure = r?.state === 'failed' ? `<p role="alert">${e(r.error === 'changed' ? t.changed : r.error === 'interrupted' ? t.interrupted : t.notConfirmed(r.error))}</p>` : ''
+  const model = !mine && !check && v.lavora ? suCosa(v.lavora, q) : ''
+  const header = `<button type="button" class="q-head" data-voce="${id}" data-k="voce:${id}" aria-expanded="${!!open}">${dot}<span>
+    <strong>${e(name || v.titolo)}</strong><span class="q-note">${note}${vecchioSu(v)}${model ? ' · ' + model : ''}</span></span>${arrow}</button>`
+  let content = ''
+  if (open) {
+    const verso = versoChat(q, v)
+    const chat = `<button type="button" class="va collega"${verso.azione} data-k="va:${id}">${e(verso.dice)} ›</button>`
+    if (mine) {
+      content = domanda(v, 'dec', esiti, botScelte(q, v), verso) + chat
+    } else if (v.stato === 'waiting') {
+      const options = [['mine', t.mine], ['push', t.push], ['mute', t.mute]]
+      const original = vista.original?.uid === v.uid && vista.original.updatedAt === v.updatedAt
+      content = options.map(([kind, label]) => `<button type="button" class="q-option" data-action="${kind}" data-item="${id}" data-k="${kind}:${id}" title="${e(kind === 'mute' ? t.muted : t.tellOwner(v.bot))}">${label}</button>`).join('')
+        + `<button type="button" class="q-original" data-original="${id}" data-k="original:${id}" aria-expanded="${original}">${t.original}</button>`
+        + (original ? `<p class="q-source">${e(vista.original.text || t.changed)}</p>${chat}` : '')
+    } else content = `${v.attesa ? `<p>${e(v.attesa)}</p>` : ''}${chat}`
+    if (v.collegate?.length) content += `<p>${t.linked(v.collegate.length)}</p>${collegate(v)}`
+  }
+  return `<div class="q-row${open ? ' open' : ''}">${header}${failure}${open ? `<div class="q-more">${content}</div>` : ''}</div>`
+}
+
+function coda(q, ora, vista = {}) {
+  const t = T.coda, g = vista.queue ?? queueGroups(q, ora, vista)
+  const visible = [...g.mine, ...g.check, ...(vista.rest ? [...g.running, ...g.others, ...g.scheduled] : [])]
+  const auto = g.count === 1 && !g.direct.length && !visible.some(v => vista.aperte?.includes(v.uid))
+  const list = (group) => `<div class="q-${group}">${g[group].map(v => queueRow(v, group, q, ora, vista, g.esiti, group === 'mine' && auto)).join('')}</div>`
+  const today = g.today.map(v => `<button type="button" class="q-today"${versoChat(q, v).azione} data-k="today:${e(v.uid)}"><time>${e(scadenzaUmana(v, ora)?.testo || t.today)}</time><span>${e(v.testo)}</span></button>`).join('')
+  const times = [...new Set(g.check.map(v => v.review?.reviewedAt).filter(Number.isFinite).map(ms => giornoOra(ms, ora)))]
+  const reviewed = times.length ? `<small class="q-reviewed">${e(t.reviewed(times.join(' / ')))}</small>` : ''
+  const groups = [['running', t.background], ['others', t.others], ['scheduled', t.scheduled]]
+  const rest = vista.rest && groups.map(([key, title]) =>
+    g[key].length ? `<section class="q-group"><h3>${title} ${g[key].length}</h3>${list(key)}</section>` : '').join('')
+  return `<div class="vcoda" id="decidi" tabindex="-1">
+    <h2>${t.needs(g.count)}</h2>
+    ${!q.coda.presente ? `<p class="niente">${senzaCoda(q)}</p>` : ''}
+    ${list('mine')}<div class="q-direct">${g.direct.map(x => rigaSpazio(x, ora)).join('')}</div>
+    ${g.check.length ? `<h3>${t.toCheck(g.check.length)}${reviewed}</h3>${list('check')}` : ''}
+    ${today ? `<div class="q-agenda">${today}</div>` : ''}
+    ${groups.some(([key]) => g[key].length) ? `<button type="button" class="q-rest" data-rest data-k="rest" aria-expanded="${!!vista.rest}"><span>${t.rest(g.running.length, g.others.length + g.scheduled.length)}</span>${arrow}</button>${vista.rest ? rest : ''}` : ''}
   </div>`
 }
 
+export { queueRows, queueGroups, coda }
+
 /** Perché la coda non si vede: il bot scelto non è tra i bot, non ci sono bot, oppure la CLI non risponde. */
 const senzaCoda = (q) => (!q.fonti.cli.ok ? T.coda.noCli(laCoda(q.coda)) : q.coda.diTutti ? T.coda.noBots : T.coda.botNotFound(e(q.coda.bot)))
-
-/** Quello che aspetta una risposta ma non sta in coda: si dice in una riga, senza metterlo in coda. */
-function fuoriCoda(q) {
-  const fuori = q.attese.filter((a) => !(a.origine === 'item' && (q.coda.diTutti || a.chi === q.coda.bot)))
-  return fuori.length ? `<ul class="fuori">${fuori.map((a) => `<li class="c-aspetta">${segno('aspetta')}<span>${T.coda.outside(e(a.chi), e(a.dove))} ${e(a.domanda ? a.domanda.chiede || a.titolo : a.titolo)}${a.apri ? ` <button type="button" class="tasto"${apri(a.apri)}>${T.openInOrca}</button>` : ''}</span></li>`).join('')}</ul>` : ''
-}
 
 /**
  * La coda in breve, dentro la scheda del bot che la tiene (o in fondo alla Panoramica, se è di tutti): i tre numeri e i titoli di «Decidi adesso».

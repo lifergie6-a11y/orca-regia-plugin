@@ -163,7 +163,7 @@ test('the views show platform and model on cards, bots, children, the queue and 
   // The avatar tooltip carries the long label.
   assert.ok(/data-info="[^"]*Claude Code · claude-opus-5-5/.test(V.ufficio(q, NOW, {})), 'avatar tooltip')
   // The queue: the item a worker is on says what it runs on.
-  assert.ok(V.coda(q, NOW, {}).includes('Claude · Opus 5.5'), 'queue')
+  assert.ok(V.coda(q, NOW, { rest: true }).includes('Claude · Opus 5.5'), 'queue')
   // Hidden: no label anywhere, and no tooltip line.
   const via = viste({ ...q, prefModelli: { vedi: false, lunga: false } })
   assert.ok(!via.includes('su-cosa') && !via.includes('claude-opus-5-5 ·'), 'hidden')
@@ -229,7 +229,7 @@ test('the effort shows in the long label, in titles and in tooltips; the short l
   assert.ok(corta.includes('title="Codex · gpt-5-codex · effort high">Codex · gpt-5-codex</span>'), 'codex')
   assert.ok(!/>[^<>]*effort (xhigh|high|medium)<\/span>/.test(corta), 'no effort on screen in the short form')
   assert.ok(/data-info="[^"]*Claude Code · claude-opus-5-5 · effort xhigh/.test(V.ufficio(q, NOW, {})), 'avatar tooltip')
-  assert.ok(V.coda(q, NOW, {}).includes('>Claude · Opus 5.5</span>'), 'queue, short')
+  assert.ok(V.coda(q, NOW, { rest: true }).includes('>Claude · Opus 5.5</span>'), 'queue, short')
   const lunga = viste({ ...q, prefModelli: { vedi: true, lunga: true } })
   assert.ok(lunga.includes('>Claude Code · claude-opus-5-5 · effort xhigh</span>'), 'long')
   assert.ok(lunga.includes('>Claude Code · claude-sonnet-5-5 · effort medium</span>'), 'long, sonnet')

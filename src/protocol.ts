@@ -138,6 +138,11 @@ export type Bot = {
     numero: number
     titolo: string
     stato: string
+    updatedAt?: number
+    review?: Review
+    attesa?: string
+    inBackground?: boolean
+    riferimenti?: string[]
     domanda: Domanda | null
     /** Un item che parla di una carta «Create bot», che Orca mostra solo nella chat del bot. */
     creaBot?: OffertaBot
@@ -189,6 +194,8 @@ export type Figlio = {
 
 export type Agente = {
   nome: string
+  spazio?: string
+  attivita?: number | null
   bot: boolean
   stato: string
   dettaglio: string
@@ -273,12 +280,31 @@ export type Attesa = {
   apri: Bersaglio | null
 }
 
-/** Un task nella coda dell'orchestratore: un suo item, e solo suo. */
+/** Review metadata for one waiting item, never the raw carrier description. */
+export type Review = { reviewedAt: number; updatedAt: number; verdict: 'check' | 'external' | 'scheduled'; reason: string; who: string; next: string }
+export type QueueAction = { item: string; server: string; kind: 'mine' | 'push' | 'mute'; updatedAt: number }
+  | (RichiestaScelta & { server: string; kind: 'choice'; to: string })
+export type QueueReceipt = {
+  id: string
+  kind: QueueAction['kind']
+  state: 'undo' | 'sending' | 'failed' | 'sent' | 'muted'
+  bot: string
+  until: number
+  version: string
+  error?: string
+}
+
 export type VoceCoda = {
+  updatedAt?: number
+  review?: Review
   uid: string
   numero: number
   titolo: string
   stato: string
+  attesa: string
+  fascia: 'azione' | 'corso' | 'esterna'
+  inBackground?: boolean
+  collegate?: { numero: number; bot: string; stato: string; titolo: string; chat: Bersaglio | null }[]
   domanda: Domanda | null
   /** Da quando è in questo stato (ultima attività dell'item). */
   da: number | null
@@ -327,6 +353,7 @@ export type Coda = {
   presente: boolean
   /** Già in ordine: per priorità; a parità prima chi aspetta una risposta, poi in corso, poi previsti; poi per scadenza. */
   voci: VoceCoda[]
+  altre?: VoceCoda[]
   /** Quanti aspettano una decisione, in tutto. */
   aspettano: number
   /** «Decidi adesso»: gli uid di al massimo cinque item che aspettano una risposta, per priorità e poi per scadenza. */
@@ -475,6 +502,7 @@ export type Quadro = {
    * inviate e non le rimanda.
    */
   scelte?: Record<string, SceltaInviata>
+  receipts?: Record<string, QueueReceipt>
   /**
    * Dove va una scelta premuta nella coda: il bot scelto nel menu «Send choices to» della Queue (salvato
    * nello storage del plugin). `bot` e `id`: c'è, e il clic gli manda la scelta. `manca`: il bot scelto non
@@ -526,8 +554,12 @@ declare module 'orca' {
   interface PluginRequests {
     /** L'ultimo quadro; il primo giro parte se non ce n'è ancora uno. */
     'regia.quadro': { output: Quadro }
+    'regia.original': { input: { item: string; server: string }; output: { text: string } }
+    'regia.queue': { input: QueueAction | { undo: string }; output: { ok: boolean } }
     /** Rilegge adesso tutte le fonti (senza sovrapporsi a un giro in corso). */
     'regia.aggiorna': { output: Quadro }
+    /** Comunica al worker se il pannello è visibile (true) o nascosto/chiuso (false). */
+    'regia.visibile': { input: { visibile: boolean; id?: string }; output: { visibile: boolean } }
     /** Porta Orca su una scheda o su un terminale. Non scrive niente. */
     'regia.apri': { input: Bersaglio; output: { aperto: boolean; come?: 'terminale' | 'scheda'; motivo?: string } }
     /** L'immagine caricata di un bot (per id), tra quelle già lette dalle case dei bot. Null: non ne ha. */

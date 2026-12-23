@@ -4,10 +4,10 @@
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import { BOTS, HOME, demoCli, demoHomes, demoSandbox, demoState } from '../demo/demo.mjs'
-import { argomentiDi, argomentiSforzo, cliDiLinux, cliDiWindows, COMANDI, envPerLaCli, eseguibileBuono, eseguibiliCli, leggiCliAGiri, leggiMascotta, leggiPfp, leggiRegistro, leggiSandbox, mascotteOrca, memoriaCli, ORCA_APP, RIPROVA_BOT_MS, RIPROVA_SERVER_MS, MASSIMO_SFORZI, RIPROVA_SFORZO_MS, SCADENZA_SFORZO_MS, SFORZI_INSIEME, type Dipendenze, type Posto } from './fonti'
+import { argomentiDi, argomentiSforzo, cliDiLinux, cliDiWindows, COMANDI, INSIEME_COI_SERVER, envPerLaCli, eseguibileBuono, eseguibiliCli, leggiCliAGiri, leggiMascotta, leggiPfp, leggiRegistro, leggiSandbox, mascotteOrca, memoriaCli, ORCA_APP, RIPROVA_BOT_MS, RIPROVA_SERVER_MS, MASSIMO_SFORZI, RIPROVA_SFORZO_MS, SCADENZA_SFORZO_MS, SFORZI_INSIEME, type Dipendenze, type Posto } from './fonti'
 import { componi, componiCoda, leggiTitolo, normaCli, normaMotore, normaSandbox, offertaCreaBot, orchestratoreTra, ordinaProgetti, proveFinite, serverDi, testoAvviso, voceBarra } from './norma'
 import { impostazioniDa, NEUTRE, NOME, type Opzioni } from './opzioni'
-import { avvia, deactivate, GIRO_A_RIPOSO_MS, GIRO_CLI_MS } from './worker'
+import { avvia, CHIAVE_CACHE, deactivate, GIRO_A_RIPOSO_MS, GIRO_CLI_MS } from './worker'
 
 const NOW = Date.UTC(2026, 5, 10, 12, 0, 0)
 const con = (o: Partial<Opzioni>): Opzioni => ({ ...NEUTRE, ...o })
@@ -136,25 +136,29 @@ test('the status bar and the notifications carry the plugin\'s name and no one e
 
 test('settings: the defaults assume nothing, and odd values fall back to them', () => {
   const d = impostazioniDa({})
-  assert.deepEqual(d, { codaBot: '', leggiTitoli: true, corsie: [], alias: {}, secondi: 20, avvisi: true, botAttesi: [], fileStato: '', orca: '', animazioni: true })
+  assert.deepEqual(d, { codaBot: '', leggiTitoli: true, corsie: [], alias: {}, secondi: 60, sfondoSecondi: 0, avvisi: true, botAttesi: [], fileStato: '', orca: '', animazioni: false })
   assert.deepEqual(impostazioniDa(null), d)
-  const s = impostazioniDa({ queueBot: '  Atlas ', titleFormat: false, laneOrder: 'Web, API ,Web,, ', animations: 'off', refreshSeconds: 5, notifications: false, expectedBots: 'Quill', stateFile: ' ~/state.json ', orcaCli: '/opt/orca' })
-  assert.deepEqual(s, { codaBot: 'Atlas', leggiTitoli: false, corsie: ['Web', 'API'], alias: {}, secondi: 10, avvisi: false, botAttesi: ['Quill'], fileStato: '~/state.json', orca: '/opt/orca', animazioni: false })
+  const s = impostazioniDa({ queueBot: '  Atlas ', titleFormat: false, laneOrder: 'Web, API ,Web,, ', animations: 'system', refreshSeconds: 5, backgroundRefreshSeconds: 60, notifications: false, expectedBots: 'Quill', stateFile: ' ~/state.json ', orcaCli: '/opt/orca' })
+  assert.deepEqual(s, { codaBot: 'Atlas', leggiTitoli: false, corsie: ['Web', 'API'], alias: {}, secondi: 10, sfondoSecondi: 60, avvisi: false, botAttesi: ['Quill'], fileStato: '~/state.json', orca: '/opt/orca', animazioni: true })
   assert.equal(impostazioniDa({ refreshSeconds: 9999 }).secondi, 300)
-  assert.equal(impostazioniDa({ refreshSeconds: 'soon', queueBot: 7, laneOrder: null }).secondi, 20)
+  assert.equal(impostazioniDa({ refreshSeconds: 'soon', queueBot: 7, laneOrder: null }).secondi, 60)
+  assert.equal(impostazioniDa({ backgroundRefreshSeconds: 0 }).sfondoSecondi, 0)
+  assert.equal(impostazioniDa({ backgroundRefreshSeconds: -5 }).sfondoSecondi, 0)
+  assert.equal(impostazioniDa({ backgroundRefreshSeconds: 3 }).sfondoSecondi, 3)
+  assert.equal(impostazioniDa({ backgroundRefreshSeconds: 99999 }).sfondoSecondi, 3600)
   assert.equal(impostazioniDa({ queueBot: 7 }).codaBot, '')
   assert.equal(impostazioniDa({ queueBot: 'x'.repeat(500) }).codaBot.length, 80)
 })
 
 // ---------- the worker, on a stand-in Orca and stand-in files ----------
 
-type Finte = { cli: Record<string, unknown>; dip: Dipendenze; lanci: string[][]; letti: string[]; guardati: string[]; timer: { ms: number; fn: () => void }[]; elencati: string[]; byte: string[]; invii: { argomenti: string[]; ingresso: string }[] }
+type Finte = { cli: Record<string, unknown>; dip: Dipendenze; lanci: string[][]; letti: string[]; guardati: string[]; timer: { ms: number; fn: () => void; annullato: boolean }[]; elencati: string[]; byte: string[]; invii: { argomenti: string[]; ingresso: string }[] }
 const SB = HOME + '/orca/sandbox'
 /** `sandbox`: files under ~/orca/sandbox by relative path (`attive/<id>.json`, `registri/<name>.log`); without it there is no sandbox. */
 function finte(file: Record<string, string> = {}, sandbox?: Record<string, string>): Finte {
   const cli = demoCli(NOW) as Record<string, unknown>
   const homes = demoHomes() as Record<string, unknown>
-  const lanci: string[][] = [], letti: string[] = [], guardati: string[] = [], timer: { ms: number; fn: () => void }[] = [], elencati: string[] = [], byte: string[] = []
+  const lanci: string[][] = [], letti: string[] = [], guardati: string[] = [], timer: { ms: number; fn: () => void; annullato: boolean }[] = [], elencati: string[] = [], byte: string[] = []
   // The only commands that write (a choice sent to the bot of the «Send choices to» menu): arguments and standard input.
   const invii: { argomenti: string[]; ingresso: string }[] = []
   // `bot item show <n>`: the item as the demo lists it, with its owner, as Orca gives it.
@@ -213,8 +217,9 @@ function finte(file: Record<string, string> = {}, sandbox?: Record<string, strin
       return new TextEncoder().encode(s)
     },
     dopo: (ms, fn) => {
-      timer.push({ ms, fn })
-      return { annulla() {} }
+      const voce = { ms, fn, annullato: false }
+      timer.push(voce)
+      return { annulla() { voce.annullato = true } }
     },
     osserva: (cartella) => {
       guardati.push(cartella)
@@ -834,7 +839,7 @@ test('worker, nothing configured: a full picture, no state file looked for, read
   assert.equal(q.fonti.cli.ok, true)
   assert.deepEqual(q.bot.map((b: { nome: string }) => b.nome), ['Atlas', 'Echo', 'Pixel', 'Nova', 'Sage', 'Bolt'])
   assert.equal(q.coda.diTutti, true)
-  assert.equal(q.fermo, false)
+  assert.equal(q.fermo, true)
   // The optional state file is off: not an error, and nothing outside the bot homes is read or watched.
   assert.deepEqual([q.fonti.motore.spento, q.fonti.motore.ok, q.fonti.motore.errore], [true, false, null])
   assert.ok(f.letti.every((p) => /\/\.orca\/bots\/[a-z]+\/bot\.json$/.test(p)), f.letti.join())
@@ -853,51 +858,126 @@ test('worker, nothing configured: a full picture, no state file looked for, read
   assert.deepEqual(worker.refusals, [])
 })
 
-test('worker, with settings: the chosen bot holds the queue, animations off reaches the panel', async () => {
+test('worker, with settings: the chosen bot holds the queue, animations setting reaches the panel', async () => {
   const f = finte()
-  const { worker } = await monta(f, { queueBot: '👑 atlas', animations: 'off', expectedBots: 'Quill, Atlas', laneOrder: 'Orbit API' })
+  const { worker } = await monta(f, { queueBot: '👑 atlas', animations: 'system', expectedBots: 'Quill, Atlas', laneOrder: 'Orbit API' })
   const q = await worker.request('regia.aggiorna')
   assert.deepEqual([q.coda.diTutti, q.coda.bot, q.coda.presente], [false, 'Atlas', true])
   assert.equal(q.coda.progetti[0], 'Orbit API')
-  assert.equal(q.fermo, true)
+  assert.equal(q.fermo, false)
   // A bot that exists is not "not there yet".
   assert.deepEqual(q.botInArrivo, ['Quill'])
 })
 
-test('worker: with no panel open the CLI is read once a minute and events add no reads; a panel that opens gets a read at once', async () => {
+test('worker: with no visible panel and default settings, zero CLI polls run even after 60s or Orca events', async () => {
+  const f = finte()
+  let ora = NOW
+  f.dip.adesso = () => ora
+  const { worker } = await monta(f)
+  await new Promise((r) => setTimeout(r, 40))
+  // Startup with no visible panel and backgroundRefreshSeconds=0: zero CLI calls, zero timers.
+  assert.equal(GIRO_A_RIPOSO_MS, 0)
+  assert.equal(GIRO_CLI_MS, 4_000)
+  assert.equal(f.lanci.length, 0)
+  assert.equal(f.timer.filter((t) => !t.annullato).length, 0)
+  // 60+ seconds pass and Orca events fire: still 0 CLI calls and 0 timers.
+  for (const dopo of [5000, 60_000, 120_000]) {
+    ora += dopo
+    await worker.emit('agent.status.changed', { workspaceId: null, paneKey: 'p1', state: 'waiting', receivedAt: ora })
+    await new Promise((r) => setTimeout(r, 20))
+  }
+  assert.equal(f.lanci.length, 0)
+  assert.equal(f.timer.filter((t) => !t.annullato).length, 0)
+})
+
+test('worker: panel visibility protocol stops polling on hide and refreshes immediately on show', async () => {
   const f = finte()
   let ora = NOW
   f.dip.adesso = () => ora
   const { worker } = await monta(f)
   const aTempo = async () => {
-    f.timer.at(-1)!.fn()
+    const attivoTimer = f.timer.filter((t) => !t.annullato).at(-1)
+    assert.ok(attivoTimer, 'expected an active timer')
+    attivoTimer.annullato = true
+    attivoTimer.fn()
     await new Promise((r) => setTimeout(r, 40))
   }
-  // The first round, with nobody looking: everything is read, then the worker rests for a minute.
+  // Panel opens visibly and fetches the initial picture.
+  assert.deepEqual(await worker.request('regia.visibile', { visibile: true }), { visibile: true })
+  assert.ok(await worker.request('regia.quadro'))
+  const primo = f.lanci.length
+  assert.ok(primo > 0)
+  assert.equal(f.timer.filter((t) => !t.annullato).at(-1)!.ms, GIRO_CLI_MS)
+  // Panel hides (tab switched / minimized / lid closed): active timer is cancelled, zero background timers remain.
+  ora += 5000
+  assert.deepEqual(await worker.request('regia.visibile', { visibile: false }), { visibile: false })
+  assert.equal(f.timer.filter((t) => !t.annullato).length, 0)
+  // 90 seconds pass with Orca events while hidden: 0 CLI calls.
+  ora += 90_000
+  await worker.emit('agent.status.changed', { workspaceId: null, paneKey: 'p1', state: 'working', receivedAt: ora })
+  await new Promise((r) => setTimeout(r, 40))
+  assert.equal(f.lanci.length, primo)
+  assert.equal(f.timer.filter((t) => !t.annullato).length, 0)
+  // Panel becomes visible again: immediately schedules a refresh (< GIRO_CLI_MS), runs it, then resumes GIRO_CLI_MS.
+  ora += 5000
+  assert.deepEqual(await worker.request('regia.visibile', { visibile: true }), { visibile: true })
+  const sveglia = f.timer.filter((t) => !t.annullato).at(-1)!
+  assert.ok(sveglia && sveglia.ms < GIRO_CLI_MS, String(sveglia?.ms))
+  await aTempo()
+  assert.ok(f.lanci.length > primo)
+  assert.equal(f.timer.filter((t) => !t.annullato).at(-1)!.ms, GIRO_CLI_MS)
+})
+
+test('polling stops only after the last visible panel closes', async () => {
+  const f = finte()
+  const { worker } = await monta(f)
+  const visible = (id: string, visibile: boolean) => worker.request('regia.visibile', { id, visibile })
+  await visible('left', true)
+  await visible('right', true)
+  await worker.request('regia.quadro')
+  await visible('left', false)
+  assert.equal(f.timer.filter((t) => !t.annullato).length, 1)
+  await visible('right', false)
+  assert.equal(f.timer.filter((t) => !t.annullato).length, 0)
+})
+
+test('worker: optional backgroundRefreshSeconds enables periodic background polling while ignoring Orca events', async () => {
+  const f = finte()
+  let ora = NOW
+  f.dip.adesso = () => ora
+  const { worker } = await monta(f, { backgroundRefreshSeconds: 60 })
+  await new Promise((r) => setTimeout(r, 40))
+  const aTempo = async () => {
+    const attivoTimer = f.timer.filter((t) => !t.annullato).at(-1)!
+    attivoTimer.annullato = true
+    attivoTimer.fn()
+    await new Promise((r) => setTimeout(r, 40))
+  }
+  // Initial round runs, then worker rests for 60s.
   await aTempo()
   const intero = f.lanci.length
   assert.ok(intero > 0)
-  assert.equal(f.timer.at(-1)!.ms, GIRO_A_RIPOSO_MS)
-  // An agent changes status while resting: nothing is launched, nothing is booked sooner.
+  assert.equal(f.timer.filter((t) => !t.annullato).at(-1)!.ms, 60_000)
+  // Orca event while resting adds nothing.
   ora += 5000
   await worker.emit('agent.status.changed', { workspaceId: null, paneKey: 'p1', state: 'waiting', receivedAt: ora })
   await new Promise((r) => setTimeout(r, 40))
   assert.equal(f.lanci.length, intero)
-  assert.equal(f.timer.at(-1)!.ms, GIRO_A_RIPOSO_MS)
-  // A minute after the last read the timed round reads the CLI, and the next one is a minute away again.
-  ora += GIRO_A_RIPOSO_MS - 5000
+  assert.equal(f.timer.filter((t) => !t.annullato).at(-1)!.ms, 60_000)
+  // 60 seconds later the background round runs.
+  ora += 55_000
   await aTempo()
   const riposo = f.lanci.length - intero
   assert.ok(riposo > 0 && riposo < intero, String(riposo))
-  assert.equal(f.timer.at(-1)!.ms, GIRO_A_RIPOSO_MS)
-  // The panel opens: it gets the picture it asked for, a normal round follows at once, then a round every 4 seconds.
+  assert.equal(f.timer.filter((t) => !t.annullato).at(-1)!.ms, 60_000)
+  // Panel opens: wakes up immediately, then polls every GIRO_CLI_MS.
   ora += 10_000
   assert.ok(await worker.request('regia.quadro'))
-  assert.ok(f.timer.at(-1)!.ms < GIRO_CLI_MS)
+  assert.ok(f.timer.filter((t) => !t.annullato).at(-1)!.ms < GIRO_CLI_MS)
   const prima = f.lanci.length
   await aTempo()
   assert.ok(f.lanci.length - prima > 0 && f.lanci.length - prima < intero, String(f.lanci.length - prima))
-  assert.equal(f.timer.at(-1)!.ms, GIRO_CLI_MS)
+  assert.equal(f.timer.filter((t) => !t.annullato).at(-1)!.ms, GIRO_CLI_MS)
 })
 
 test('worker: the pause runs from the end of a slow round, and an Orca event adds no round of its own', async () => {
@@ -1152,7 +1232,7 @@ test('a silent paired server is said, this computer still shows, and it is not a
   ora += 4000
   const muta = await giro()
   const persi = alServer(f).length - quanti
-  assert.ok(persi >= 1 && persi <= 6, String(persi))
+  assert.ok(persi >= 1 && persi <= INSIEME_COI_SERVER, String(persi))
   assert.deepEqual(muta.server!.map((s) => [s.ok, s.intero]), [[false, false]])
   // What it had stays as it was last read, and this computer's own workspace is there.
   assert.equal(muta.schede.length, prima.schede.length)
@@ -1180,6 +1260,99 @@ test('a silent paired server is said, this computer still shows, and it is not a
   ora += 4000
   await giro()
   assert.ok(alServer(f).length > poi + 5)
+})
+
+test('local CLI runs serially while paired server commands run up to 6 in parallel with no skip on visible rounds', async () => {
+  assert.equal(INSIEME_COI_SERVER, 6)
+  assert.equal(GIRO_CLI_MS, 4_000)
+  const f = dueComputer()
+  let ora = NOW
+  f.dip.adesso = () => ora
+  let localiInVolo = 0
+  let maxLocali = 0
+  let remotiInVolo = 0
+  let maxRemoti = 0
+  const lancia = f.dip.lancia
+  f.dip.lancia = async (eseguibile, argomenti, scadenza) => {
+    const remoto = argomenti.includes('--environment')
+    if (remoto) {
+      remotiInVolo++
+      if (remotiInVolo > maxRemoti) maxRemoti = remotiInVolo
+    } else {
+      localiInVolo++
+      if (localiInVolo > maxLocali) maxLocali = localiInVolo
+    }
+    await new Promise((r) => setTimeout(r, 5))
+    try {
+      return await lancia(eseguibile, argomenti, scadenza)
+    } finally {
+      if (remoto) remotiInVolo--
+      else localiInVolo--
+    }
+  }
+  const mem = memoriaCli()
+  const giro = (opzioni: Record<string, unknown> = {}) => leggiCliAGiri(f.dip, '', mem, { tuttiGliItem: true, quanti: 99, server: 'hub', sforzi: false, ...opzioni })
+  // Full round (without the independent worker-show queue): local CLI commands stay serial (1 at a time), paired server commands fan out up to 6 concurrently.
+  const uno = await giro({ tutto: true })
+  assert.equal(maxLocali, 1)
+  assert.ok(maxRemoti > 1 && maxRemoti <= INSIEME_COI_SERVER, String(maxRemoti))
+  assert.deepEqual(uno.server!.map((s) => [s.via, s.ok]), [['hub', true]])
+  const dopoUno = alServer(f).length
+  assert.ok(dopoUno > 0)
+  // 1s later (simulating quick wake-up) and 4s later (regular visible poll): paired server is never skipped.
+  ora += 1000
+  const due = await giro()
+  assert.equal(maxLocali, 1)
+  assert.ok(alServer(f).length > dopoUno)
+  assert.deepEqual(due.server!.map((s) => [s.via, s.ok]), [['hub', true]])
+  assert.ok(due.perBot[QUILL]?.item)
+  const dopoDue = alServer(f).length
+  ora += GIRO_CLI_MS
+  await giro()
+  assert.equal(maxLocali, 1)
+  assert.ok(alServer(f).length > dopoDue)
+})
+
+test('worker with paired server: zero polling while hidden, immediate local+remote refresh on show, then 4s polling', async () => {
+  const f = dueComputer()
+  let ora = NOW
+  f.dip.adesso = () => ora
+  const { worker } = await monta(f, {}, letti('hub'))
+  await new Promise((r) => setTimeout(r, 40))
+  const aTempo = async () => {
+    const attivoTimer = f.timer.filter((t) => !t.annullato).at(-1)
+    assert.ok(attivoTimer, 'expected an active timer')
+    attivoTimer.annullato = true
+    attivoTimer.fn()
+    await new Promise((r) => setTimeout(r, 40))
+  }
+  // Hidden by default with backgroundRefreshSeconds=0: zero local or remote CLI calls.
+  assert.equal(f.lanci.length, 0)
+  assert.equal(alServer(f).length, 0)
+  // Panel opens visibly: initial round polls both local and paired server, then schedules 4s polling.
+  assert.deepEqual(await worker.request('regia.visibile', { visibile: true }), { visibile: true })
+  assert.ok(await worker.request('regia.quadro'))
+  const localiDopoApri = f.lanci.length
+  const remotiDopoApri = alServer(f).length
+  assert.ok(localiDopoApri > 0 && remotiDopoApri > 0)
+  assert.equal(f.timer.filter((t) => !t.annullato).at(-1)!.ms, 4_000)
+  // Panel hides: timers cancelled, zero local or remote CLI calls even after Orca events.
+  ora += 1000
+  assert.deepEqual(await worker.request('regia.visibile', { visibile: false }), { visibile: false })
+  assert.equal(f.timer.filter((t) => !t.annullato).length, 0)
+  ora += 1000
+  await worker.emit('agent.status.changed', { workspaceId: null, paneKey: 'p1', state: 'working', receivedAt: ora })
+  await new Promise((r) => setTimeout(r, 40))
+  assert.equal(f.lanci.length, localiDopoApri)
+  assert.equal(alServer(f).length, remotiDopoApri)
+  // Panel switches back to visible only 2s later: wakes up immediately and refreshes BOTH local and remote server (not skipped).
+  assert.deepEqual(await worker.request('regia.visibile', { visibile: true }), { visibile: true })
+  const sveglia = f.timer.filter((t) => !t.annullato).at(-1)!
+  assert.ok(sveglia && sveglia.ms < GIRO_CLI_MS, String(sveglia?.ms))
+  await aTempo()
+  assert.ok(f.lanci.length > localiDopoApri)
+  assert.ok(alServer(f).length > remotiDopoApri, 'remote server must not be skipped on wake-up')
+  assert.equal(f.timer.filter((t) => !t.annullato).at(-1)!.ms, 4_000)
 })
 
 test('worker, a paired server that does not answer is named in the header', async () => {
@@ -1249,7 +1422,7 @@ function dueComputer(nomi: { bot?: string; server?: { name: string; on: string }
     mandate.push(a)
     return manda(e, a, ingresso)
   }
-  return { ...f, stato, mandate, casa }
+  return { ...f, stato, mandate, casa, suo }
 }
 const CLIC = { item: `${QUILL}:demo-q1`, evento: 'ev-s6', q: 0, o: 1 }
 const quill = { id: QUILL, name: 'Quill' }
@@ -2122,16 +2295,116 @@ const ATLAS = BOTS.atlas.id
 /** Atlas's item 12, as the queue keys it when every bot's items are shown. */
 const DODICI = { item: `${ATLAS}:demo-12`, evento: 'ev-12', q: 0, o: 1 }
 /** The «Send choices to» menu set to a bot, as the plugin's storage keeps it. */
+function expandedChoices(V: any, q: any) {
+  const view = V.coda(q, NOW, { aperte: V.queueRows(q).map((v: any) => v.uid) })
+  assert.ok(!view.includes('data-bot-scelte'))
+  return view + V.queuePrefs(q)
+}
+
 const scelto = (b: { id: string; name: string }) => ({ 'scelte.bot': { id: b.id, nome: b.name } })
 
-test('the manifest adds nothing to what 0.8.4 contributed: same capabilities, execution, settings, commands, panels, events', async () => {
-  // The bot that receives choices is picked in the panel and kept in the plugin's storage, not in a setting:
-  // a new setting would count as more access, and Orca would ask everyone to approve the update again.
+test('Queue outbox: undo cancels, closing all panels keeps a single 3-second delivery', async () => {
+  const f = finte()
+  const { worker } = await monta(f, {}, scelto(BOTS.atlas))
+  await worker.request('regia.aggiorna')
+  const action = { ...DODICI, kind: 'choice' as const, to: ATLAS, server: '' }
+  const enqueue = () => worker.request('regia.queue', action)
+  const timer = () => f.timer.filter(t => t.ms === 3000).at(-1)!
+  assert.equal((await enqueue()).ok, true)
+  const r: any = Object.values((await worker.request('regia.quadro')).receipts!)[0]
+  assert.equal(r.state, 'undo')
+  assert.equal((await worker.request('regia.queue', { undo: r.id })).ok, true)
+  assert.ok(timer().annullato)
+  timer().fn()
+  assert.equal((await enqueue()).ok, true)
+  assert.equal((await enqueue()).ok, false)
+  await worker.request('regia.visibile', { visibile: false })
+  assert.equal(f.invii.length, 0)
+  await Promise.all([timer().fn(), timer().fn()])
+  assert.equal(f.invii.length, 1)
+  const V = await import('../panel/viste.js')
+  const q = await worker.request('regia.quadro')
+  assert.ok(!V.queueGroups(q, NOW).mine.some((v: any) => v.uid === action.item))
+})
+
+test('Queue: paired follow-ups stay on the item host, no extra reads, changed items cancel', async () => {
+  const f = dueComputer()
+  Object.assign(f.suo, { status: 'waiting', question: null, updatedAt: NOW })
+  const { worker } = await monta(f, {}, { ...letti('hub'), ...scelto(BOTS.atlas) })
+  await worker.request('regia.aggiorna')
+  const a = { kind: 'push' as const, server: 'hub', item: CLIC.item, updatedAt: NOW }
+  const timer = () => f.timer.filter(t => t.ms === 3000).at(-1)!
+  assert.equal((await worker.request('regia.queue', a)).ok, true)
+  f.suo.updatedAt++
+  await worker.request('regia.aggiorna')
+  await timer().fn()
+  assert.equal(f.invii.length, 0)
+  const reads = f.lanci.length
+  assert.equal((await worker.request('regia.queue', { ...a, updatedAt: NOW + 1 })).ok, true)
+  await timer().fn()
+  assert.equal(f.lanci.length, reads)
+  assert.equal(f.invii.length, 1)
+  assert.match(f.invii[0].argomenti.join(' '), new RegExp('--to bot:' + QUILL + ' --item 61 --type handoff .*--environment hub'))
+})
+
+test('Queue: interrupted worker reports unconfirmed delivery on restart without retrying it', async () => {
+  const first = finte()
+  const { worker, host } = await monta(first, {}, scelto(BOTS.atlas))
+  await worker.request('regia.aggiorna')
+  assert.equal((await worker.request('regia.queue', { ...DODICI, kind:'choice', to:ATLAS, server:'' })).ok, true)
+  await worker.deactivate()
+  const second = finte()
+  const fresh = await monta(second, {}, host.data().storage)
+  const q = await fresh.worker.request('regia.aggiorna')
+  const V = await import('../panel/viste.js')
+  assert.ok(V.coda(q, NOW).includes('Delivery not confirmed'))
+  assert.equal(first.invii.length + second.invii.length, 0)
+  assert.equal(second.timer.some(t => t.ms === 3000), false)
+})
+
+test('Queue: local mute survives reopening, expires at 72h, handoffs wake only the owner, original uses cached text', async () => {
+  const f = finte()
+  const card = { number: 501, uid: 'waiting', title: 'Follow up', status: 'waiting', description: '<original>', updatedAt: NOW }
+  ;(f.cli['bot item list --bot ' + ATLAS] as any).items.push(card)
+  const { worker, host } = await monta(f)
+  await worker.request('regia.aggiorna')
+  const address = { item: ATLAS + ':waiting', server: '' }
+  const before = f.lanci.length
+  assert.match((await worker.request('regia.original', address)).text, /<original>/)
+  assert.equal(f.lanci.length, before)
+  const run = async (kind: 'mine' | 'push' | 'mute') => {
+    const a = { ...address, updatedAt: card.updatedAt, kind }
+    assert.equal((await worker.request('regia.queue', { ...a, server: 'other' })).ok, false)
+    assert.equal((await worker.request('regia.queue', a)).ok, true)
+    await f.timer.filter(t => t.ms === 3000).at(-1)!.fn()
+  }
+  await run('mute')
+  assert.equal(f.invii.length, 0)
+  const V = await import('../panel/viste.js')
+  const q = await worker.request('regia.quadro')
+  q.receipts = JSON.parse(JSON.stringify(host.data().storage['queue.receipts']))
+  q.coda.voci.find((v: any) => v.uid === address.item)!.review = { reviewedAt: NOW, updatedAt: NOW, verdict: 'check', reason: 'look', who: '', next: '' }
+  assert.equal(V.queueGroups(q, NOW + 72 * 3600000 - 1).check.length, 0)
+  assert.equal(V.queueGroups(q, NOW + 72 * 3600000).check.length, 1)
+  await run('mine')
+  assert.equal(f.invii.length, 1)
+  assert.equal(f.invii[0].ingresso, '主人确认这件事在自己手上，请把卡片切成 Needs you 并写清要主人做什么。')
+  assert.ok(f.invii[0].argomenti.join(' ').includes('--to bot:' + ATLAS + ' --item 501 --type handoff'))
+  card.updatedAt++
+  await worker.request('regia.aggiorna')
+  await run('push')
+  assert.equal(f.invii.length, 2)
+  assert.equal(f.invii[1].ingresso, '主人要求今天推进，请核实最新进展并推动；需要对外发消息时先拟稿给主人确认。')
+})
+
+test('the manifest keeps the same capabilities, execution, commands, panels and events, plus backgroundRefreshSeconds', async () => {
   const { readFileSync } = await import('node:fs')
   const m = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8'))
   assert.equal(m.execution, 'trusted-worker')
   assert.deepEqual(m.capabilities.map((c: { kind: string }) => c.kind).sort(), ['agent:read', 'notifications:show', 'settings:own', 'storage:own', 'workspace:read', 'workspace:write'])
-  assert.deepEqual(m.contributes.settings.map((x: { key: string }) => x.key), ['queueBot', 'titleFormat', 'laneOrder', 'animations', 'notifications', 'refreshSeconds', 'expectedBots', 'stateFile', 'orcaCli'])
+  assert.deepEqual(m.contributes.settings.map((x: { key: string }) => x.key), ['queueBot', 'titleFormat', 'laneOrder', 'animations', 'notifications', 'refreshSeconds', 'backgroundRefreshSeconds', 'expectedBots', 'stateFile', 'orcaCli'])
+  assert.equal(m.contributes.settings.find((x: { key: string }) => x.key === 'animations').default, 'off')
+  assert.equal(m.contributes.settings.find((x: { key: string }) => x.key === 'backgroundRefreshSeconds').default, 0)
   assert.deepEqual(Object.keys(m.contributes).sort(), ['commands', 'events', 'panels', 'settings', 'statusBarItems'])
 })
 
@@ -2146,7 +2419,7 @@ test('choices, no bot picked: a click sends nothing; the panel copies the answer
   assert.equal(f.invii.length, 0)
   // The view: buttons that copy and open the chat of the bot that asked, and say so; the menu says nobody.
   const V = await import('../panel/viste.js')
-  const html = V.coda(q, NOW)
+  const html = expandedChoices(V, q)
   const tasti: string[] = html.match(/<button type="button" class="scelta[^>]*>/g) ?? []
   assert.ok(tasti.length >= 4, String(tasti.length))
   for (const t of tasti) assert.ok(t.includes('data-apri=') && t.includes('Nothing is sent from here: copies your answer and opens'), t)
@@ -2175,7 +2448,7 @@ test('the Send choices to menu: a bot of Orca or nobody, kept in the plugin\'s s
   assert.equal(f.invii.length, 0)
   // The view with a bot picked: that bot selected, the line says where choices go.
   const V = await import('../panel/viste.js')
-  const html = V.coda({ ...quadro(), invioScelte: { bot: 'Atlas', id: ATLAS } }, NOW)
+  const html = expandedChoices(V, { ...quadro(), invioScelte: { bot: 'Atlas', id: ATLAS } })
   assert.ok(html.includes(`<select data-bot-scelte data-k="bot-scelte" class="scelto"><option value="">Send choices to: nobody: copy and open the chat</option><option value="owner">Send choices to: the bot that asked</option><option value="${ATLAS}" selected>Send choices to: Atlas</option>`))
 })
 
@@ -2199,7 +2472,7 @@ test('choices to the bot that owns the item: one status message in the item\'s c
   assert.deepEqual(host.data().storage['scelte.inviate'], { [`${ATLAS}:demo-12:ev-12:0`]: { o: 1, quando: NOW } })
   // The view: buttons that send, and the line that says so.
   const V = await import('../panel/viste.js')
-  const html = V.coda({ ...q, scelte: undefined }, NOW)
+  const html = expandedChoices(V, { ...q, scelte: undefined })
   for (const t of html.match(/<button type="button" class="scelta[^>]*>/g) ?? []) assert.ok(!t.includes('data-apri=') && t.includes('Sends your choice to Atlas.'), t)
   assert.ok(html.includes('A choice goes to Atlas as your answer, to record on the item. Nothing is sent without your click.'))
 })
@@ -2239,7 +2512,7 @@ test('choices to the bot that asked: each choice goes to the bot whose item it i
   // The view: the entry selected, each button names the bot whose item it is, and the line says so.
   const V = await import('../panel/viste.js')
   const q = { ...(await worker.request('regia.quadro')), scelte: undefined }
-  const html = V.coda(q, NOW)
+  const html = expandedChoices(V, q)
   assert.ok(html.includes('<option value="owner" selected>Send choices to: the bot that asked</option>'))
   assert.ok(html.includes('A choice goes to the bot that asked, as your answer, to record on the item. Nothing is sent without your click.'))
   const tasti: string[] = html.match(/<button type="button" class="scelta[^>]*data-scelta="[^"]*"[^>]*>/g) ?? []
@@ -2266,7 +2539,7 @@ test('choices to the bot that asked, with a paired server read: an item of this 
   ])
   // The view: each item's buttons name the bot whose item it is, here and on the server.
   const V = await import('../panel/viste.js')
-  const html = V.coda({ ...q, scelte: undefined }, NOW)
+  const html = expandedChoices(V, { ...q, scelte: undefined })
   assert.ok(html.includes('<option value="owner" selected>Send choices to: the bot that asked</option>'))
   assert.ok(html.includes('Sends your choice to Atlas.'))
   assert.ok(html.includes('Sends your choice to Quill.'), html.match(/Sends your choice to [^.]*\./g)?.join(' '))
@@ -2304,7 +2577,7 @@ test('choices to a picked bot that is gone: nothing is sent, and the panel says 
   assert.match(esito.motivo, /“Quill” \(Send choices to\) is no longer one of Orca's bots: nothing was sent\./)
   assert.equal(f.invii.length, 0)
   const V = await import('../panel/viste.js')
-  const html = V.coda(q, NOW)
+  const html = expandedChoices(V, q)
   assert.ok(html.includes("“Quill”, chosen in Send choices to, is no longer one of Orca's bots, so nothing is sent: a choice copies your answer and opens the chat."))
   for (const t of html.match(/<button type="button" class="scelta[^>]*>/g) ?? []) assert.ok(t.includes('data-apri='), t)
   // Garbage in the storage counts as nobody.
@@ -2688,4 +2961,372 @@ test('leggiPfp and leggiRegistro treat backslashes as separators only on Windows
   f.dip.leggiByte = async () => new TextEncoder().encode('log line\n')
   const log = await leggiRegistro(f.dip, 'run1.log', radice)
   assert.equal(log, windows ? 'log line\n' : null)
+})
+
+// ---------- SWR local snapshot cache (worker + panel) ----------
+
+test('worker SWR cache: giro() persists valid snapshots to quadro.cache, never blocks on storage errors, and never overwrites with CLI failures', async () => {
+  const f = finte()
+  let ora = NOW
+  let cliDown = false
+  f.dip.adesso = () => ora
+  const demo = f.dip.lancia
+  f.dip.lancia = async (e, a, s) => {
+    if (cliDown) throw Object.assign(new Error('spawn orca ENOENT'), { code: 'ENOENT' })
+    return demo(e, a, s)
+  }
+  const { host, worker } = await monta(f)
+  const primo = await worker.request('regia.aggiorna')
+  assert.equal(primo.fonti.cli.ok, true)
+  const salvato = host.data().storage[CHIAVE_CACHE] as any
+  assert.ok(salvato && salvato.quando === NOW && salvato.fonti.cli.ok === true && salvato.bot.length === 6)
+
+  // A subsequent CLI failure must NOT overwrite the good cached snapshot.
+  cliDown = true
+  ora += 5_000
+  const fallito = await worker.request('regia.aggiorna')
+  assert.equal(fallito.fonti.cli.ok, false)
+  assert.equal((host.data().storage[CHIAVE_CACHE] as any).quando, NOW)
+  assert.equal((host.data().storage[CHIAVE_CACHE] as any).fonti.cli.ok, true)
+
+  await attivo?.deactivate()
+  attivo = undefined
+
+  // A hanging or rejecting storage.set for quadro.cache never blocks or fails giro().
+  const g = finte()
+  const hostLento = mockHost({
+    results: { 'workspace.list': { workspaces: [], truncated: false }, 'notifications.show': { delivered: true }, 'statusBar.update': { ok: true } }
+  })
+  const lentoWorker = await mountWorker(
+    {
+      default: (orca) =>
+        avvia(
+          {
+            ...orca,
+            storage: {
+              ...orca.storage,
+              set: (k, v) => (k === CHIAVE_CACHE ? new Promise<void>(() => {}) : orca.storage.set(k, v))
+            }
+          },
+          g.dip
+        ),
+      deactivate
+    },
+    { host: hostLento, events: ['agent.status.changed', 'workspace.changed', 'workspace.created', 'workspace.removed'], commands: ['show'] }
+  )
+  attivo = lentoWorker
+  const rapido = await Promise.race([lentoWorker.request('regia.aggiorna'), new Promise<string>((r) => setTimeout(() => r('blocked'), 1000))])
+  assert.notEqual(rapido, 'blocked')
+  assert.equal((rapido as any).fonti.cli.ok, true)
+})
+
+test('worker SWR cache: cold start hitting quadro.cache returns cached immediately without awaiting aggiorna() and triggers background refresh pushing regia.cambiato', async () => {
+  const cached = { ...quadro({}, { adesso: NOW - 120_000, fermo: true }), team: [{ id: 't', nome: 'Office', bot: [ATLAS] }], gerarchia: { livelli: [], salvata: NOW }, linguaScelta: { lingua: 'zh-CN', quando: NOW } }
+  const f = finte()
+  let ora = NOW
+  f.dip.adesso = () => ora
+  const { host, worker } = await monta(f, {}, { [CHIAVE_CACHE]: structuredClone(cached) })
+
+  // Cold start with valid cache: regia.quadro returns cached immediately with 0 CLI calls.
+  const primo = await worker.request('regia.quadro')
+  assert.equal(primo.quando, NOW - 120_000)
+  assert.deepEqual(primo.team, cached.team)
+  assert.deepEqual(primo.gerarchia, cached.gerarchia)
+  assert.deepEqual(primo.linguaScelta, cached.linguaScelta)
+  assert.equal(f.lanci.length, 0, 'must not block on CLI when cache hits')
+  const sveglia = f.timer.filter((t) => !t.annullato).at(-1)
+  assert.ok(sveglia && sveglia.ms < GIRO_CLI_MS, 'must schedule immediate background refresh')
+
+  // Background refresh runs, pushes regia.cambiato, updates memory & quadro.cache.
+  sveglia.annullato = true
+  sveglia.fn()
+  await new Promise((r) => setTimeout(r, 40))
+  assert.ok(f.lanci.length > 0)
+  assert.ok(worker.posts.some((p) => p.event === 'regia.cambiato' && (p.payload as any)?.quando === NOW))
+  assert.equal((host.data().storage[CHIAVE_CACHE] as any).quando, NOW)
+  assert.equal((await worker.request('regia.quadro')).quando, NOW)
+
+  await attivo?.deactivate()
+  attivo = undefined
+
+  // Panel flow: regia.visibile(true) followed by regia.quadro still returns cache immediately and schedules only one wake timer.
+  const g = finte()
+  g.dip.adesso = () => NOW
+  const m2 = await monta(g, {}, { [CHIAVE_CACHE]: structuredClone(cached) })
+  assert.deepEqual(await m2.worker.request('regia.visibile', { visibile: true }), { visibile: true })
+  const sub = await m2.worker.request('regia.quadro')
+  assert.equal(sub.quando, NOW - 120_000)
+  assert.equal(g.lanci.length, 0)
+  assert.equal(g.timer.filter((t) => !t.annullato).length, 1)
+})
+
+test('worker SWR cache: missing or corrupt quadro.cache falls back to await aggiorna()', async () => {
+  for (const cattiva of [undefined, null, 'bad', 42, [], { quando: NOW }, { quando: 'nope', fermo: true, fonti: {}, coda: {}, bot: [] }]) {
+    const f = finte()
+    const storage: Record<string, any> = cattiva === undefined ? {} : { [CHIAVE_CACHE]: cattiva }
+    const { host, worker } = await monta(f, {}, storage)
+    const q = await worker.request('regia.quadro')
+    assert.equal(q.quando, NOW, JSON.stringify(cattiva))
+    assert.ok(f.lanci.length > 0, JSON.stringify(cattiva))
+    assert.equal((host.data().storage[CHIAVE_CACHE] as any).quando, NOW, JSON.stringify(cattiva))
+    await attivo?.deactivate()
+    attivo = undefined
+  }
+})
+
+let panelSeq = 0
+async function montaPannello(opz: {
+  localStore?: Map<string, string> | 'throw'
+  storageGet?: (key: string) => Promise<unknown>
+  request: (name: string, input?: unknown) => Promise<unknown>
+}) {
+  const storageDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  const prev = {
+    orca: (globalThis as any).orca,
+    document: (globalThis as any).document,
+    window: (globalThis as any).window,
+    matchMedia: (globalThis as any).matchMedia,
+    addEventListener: (globalThis as any).addEventListener,
+    Element: (globalThis as any).Element,
+    HTMLSelectElement: (globalThis as any).HTMLSelectElement,
+    scrollTo: (globalThis as any).scrollTo
+  }
+  const makeEl = (id = '') => {
+    const classes = new Set<string>()
+    return {
+      id,
+      innerHTML: id === 'vista' ? '<p class="scheletro">reading the data…</p>' : id === 'scr' ? 'loading' : '',
+      textContent: '',
+      hidden: false,
+      className: '',
+      dataset: {} as Record<string, string>,
+      style: {} as Record<string, string>,
+      classList: {
+        add: (...c: string[]) => c.forEach((x) => classes.add(x)),
+        remove: (...c: string[]) => c.forEach((x) => classes.delete(x)),
+        toggle: (c: string, force?: boolean) => (force === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : force ? classes.add(c) : classes.delete(c)),
+        has: (c: string) => classes.has(c)
+      },
+      setAttribute: () => {},
+      append: () => {},
+      replaceChildren: () => {},
+      addEventListener: () => {},
+      querySelectorAll: () => [],
+      contains: () => false
+    }
+  }
+  const els = new Map<string, ReturnType<typeof makeEl>>()
+  for (const id of ['fonti', 'schede', 'tabellone', 'vista', 'prova', 'piede', 'scr', 'orol', 'avviso']) els.set(id, makeEl(id))
+  const winListeners = new Map<string, ((...a: any[]) => void)[]>()
+  const panelHandlers = new Map<string, ((...a: any[]) => void)[]>()
+  const clicks: ((e: any) => void)[] = []
+  ;(globalThis as any).scrollTo = () => {}
+  const docEl = makeEl('html')
+  const body = makeEl('body')
+
+  ;(globalThis as any).Element = class {}
+  ;(globalThis as any).HTMLSelectElement = class {}
+  ;(globalThis as any).matchMedia = () => ({ matches: false })
+  ;(globalThis as any).addEventListener = () => {}
+  ;(globalThis as any).window = {
+    addEventListener: (ev: string, fn: (...a: any[]) => void) => {
+      const list = winListeners.get(ev) ?? []
+      list.push(fn)
+      winListeners.set(ev, list)
+    }
+  }
+  ;(globalThis as any).document = {
+    hidden: false,
+    documentElement: docEl,
+    body,
+    activeElement: null,
+    getElementById: (id: string) => els.get(id) ?? null,
+    createElement: () => makeEl(),
+    addEventListener: (event: string, fn: (e: any) => void) => { if (event === 'click') clicks.push(fn) },
+    querySelectorAll: () => [],
+    querySelector: () => null
+  }
+  ;(globalThis as any).localStorage =
+    opz.localStore === 'throw'
+      ? {
+          getItem: () => {
+            throw new Error('SecurityError')
+          },
+          setItem: () => {
+            throw new Error('SecurityError')
+          }
+        }
+      : {
+          getItem: (k: string) => opz.localStore?.get(k) ?? null,
+          setItem: (k: string, v: string) => {
+            opz.localStore?.set(k, v)
+          }
+        }
+  ;(globalThis as any).orca = {
+    storage: {
+      get: (k: string) => (opz.storageGet ? opz.storageGet(k) : Promise.resolve(null)),
+      set: () => Promise.resolve()
+    },
+    plugin: {
+      request: (name: string, input?: unknown) => opz.request(name, input),
+      on: (ev: string, fn: (...a: any[]) => void) => {
+        const list = panelHandlers.get(ev) ?? []
+        list.push(fn)
+        panelHandlers.set(ev, list)
+      }
+    }
+  }
+
+  const url = new URL('../panel/regia.js', import.meta.url)
+  url.searchParams.set('swr', String(++panelSeq))
+  const modPromise = import(url.href)
+  const smonta = () => {
+    for (const fn of winListeners.get('pagehide') ?? []) fn()
+    if (storageDescriptor) Object.defineProperty(globalThis, 'localStorage', storageDescriptor)
+    else delete (globalThis as any).localStorage
+    for (const [k, v] of Object.entries(prev)) (globalThis as any)[k] = v
+  }
+  const emetti = (ev: string, payload?: unknown) => {
+    for (const fn of panelHandlers.get(ev) ?? []) fn(payload)
+  }
+  const switchTab = async (vista: string) => {
+    const target = new (globalThis as any).Element()
+    target.dataset = { vista }
+    target.closest = (selector: string) => selector.startsWith('button,') ? target : null
+    for (const fn of clicks) await fn({ target })
+  }
+  return { els, modPromise, emetti, smonta, switchTab }
+}
+
+const quadroConBot = (quando: number, nomeBot: string) => {
+  const q = quadro({}, { adesso: quando, fermo: true })
+  q.bot[0] = { ...q.bot[0], nome: nomeBot }
+  return q
+}
+
+test('Queue hides only statistics, keeps stale and failed source notices, and restores both bars on Overview', async () => {
+  const q = quadroConBot(Date.now() - 180_000, 'Sample')
+  q.fonti.cli.ok = false
+  const p = await montaPannello({ request: async name => name === 'regia.quadro' ? q : { visibile: true } })
+  try {
+    await p.modPromise
+    const bars = () => ['tabellone', 'piede'].map(id => p.els.get(id)!.hidden)
+    assert.deepEqual(bars(), [false, false])
+    await p.switchTab('coda')
+    assert.deepEqual(bars(), [true, true])
+    const notices = p.els.get('fonti')!
+    assert.equal(notices.hidden, false)
+    assert.match(notices.innerHTML, /not updating/i)
+    assert.match(notices.innerHTML, /CLI/i)
+    await p.switchTab('panoramica')
+    assert.deepEqual(bars(), [false, false])
+    assert.ok(p.els.get('vista')!.innerHTML.includes('Sample'))
+  } finally { p.smonta() }
+})
+
+test('panel SWR cache: localStorage sync first frame, api.storage fallback, and anti-race protection', async () => {
+  const defer = <T,>() => {
+    let resolve!: (v: T) => void
+    const promise = new Promise<T>((r) => (resolve = r))
+    return { promise, resolve }
+  }
+
+  // 1. localStorage renders synchronously before regia.quadro resolves, then live response updates DOM and localStorage.
+  {
+    const store = new Map<string, string>()
+    const cachedQ = quadroConBot(Date.now() - 180_000, 'CachedAlpha')
+    const liveQ = quadroConBot(Date.now(), 'LiveBeta')
+    store.set('regia.quadro.cache', JSON.stringify(cachedQ))
+    const req = defer<unknown>()
+    const p = await montaPannello({
+      localStore: store,
+      request: (name) => (name === 'regia.quadro' ? req.promise : Promise.resolve({ visibile: true }))
+    })
+    try {
+      await new Promise((r) => setTimeout(r, 10))
+      assert.ok(p.els.get('vista')!.innerHTML.includes('CachedAlpha'), 'first frame renders localStorage snapshot immediately')
+      assert.ok(!p.els.get('vista')!.innerHTML.includes('reading the data'))
+      assert.notEqual(p.els.get('scr')!.innerHTML, 'loading')
+      assert.ok(p.els.get('scr')!.innerHTML.includes('agent'))
+      assert.ok(p.els.get('fonti')!.innerHTML.includes('min ago'), 'header reflects cached quadro.quando timestamp')
+
+      req.resolve(liveQ)
+      await p.modPromise
+      assert.ok(p.els.get('vista')!.innerHTML.includes('LiveBeta'))
+      assert.equal(JSON.parse(store.get('regia.quadro.cache')!).quando, liveQ.quando)
+    } finally {
+      p.smonta()
+    }
+  }
+
+  // 2. When localStorage throws (sandbox), api.storage.get('quadro.cache') renders first frame before regia.quadro returns.
+  {
+    const cachedQ = quadroConBot(Date.now() - 90_000, 'StorageGamma')
+    const liveQ = quadroConBot(Date.now(), 'LiveDelta')
+    const req = defer<unknown>()
+    const p = await montaPannello({
+      localStore: 'throw',
+      storageGet: async (k) => (k === CHIAVE_CACHE ? cachedQ : null),
+      request: (name) => (name === 'regia.quadro' ? req.promise : Promise.resolve({ visibile: true }))
+    })
+    try {
+      await new Promise((r) => setTimeout(r, 15))
+      assert.ok(p.els.get('vista')!.innerHTML.includes('StorageGamma'), 'api.storage fallback renders before worker responds')
+      req.resolve(liveQ)
+      await p.modPromise
+      assert.ok(p.els.get('vista')!.innerHTML.includes('LiveDelta'))
+    } finally {
+      p.smonta()
+    }
+  }
+
+  // 3. Anti-race: slow api.storage.get('quadro.cache') resolving AFTER live regia.quadro must never overwrite live UI.
+  {
+    const staleQ = quadroConBot(Date.now() - 300_000, 'StaleEpsilon')
+    const liveQ = quadroConBot(Date.now(), 'LiveZeta')
+    const slowStorage = defer<unknown>()
+    const p = await montaPannello({
+      localStore: new Map(),
+      storageGet: (k) => (k === CHIAVE_CACHE ? slowStorage.promise : Promise.resolve(null)),
+      request: (name) => (name === 'regia.quadro' ? Promise.resolve(liveQ) : Promise.resolve({ visibile: true }))
+    })
+    try {
+      await p.modPromise
+      assert.ok(p.els.get('vista')!.innerHTML.includes('LiveZeta'))
+      slowStorage.resolve(staleQ)
+      await new Promise((r) => setTimeout(r, 15))
+      assert.ok(p.els.get('vista')!.innerHTML.includes('LiveZeta'))
+      assert.ok(!p.els.get('vista')!.innerHTML.includes('StaleEpsilon'), 'slow cache must never overwrite live quadro')
+    } finally {
+      p.smonta()
+    }
+  }
+
+  // 4. Anti-race: out-of-order initial regia.quadro resolving AFTER a newer regia.cambiato refresh must not regress UI.
+  {
+    const olderQ = quadroConBot(Date.now() - 60_000, 'OlderEta')
+    const freshQ = quadroConBot(Date.now(), 'FreshTheta')
+    const firstReq = defer<unknown>()
+    let calls = 0
+    const p = await montaPannello({
+      localStore: new Map(),
+      request: (name) => {
+        if (name !== 'regia.quadro') return Promise.resolve({ visibile: true })
+        calls++
+        return calls === 1 ? firstReq.promise : Promise.resolve(freshQ)
+      }
+    })
+    try {
+      await new Promise((r) => setTimeout(r, 10))
+      p.emetti('regia.cambiato', { quando: freshQ.quando })
+      await new Promise((r) => setTimeout(r, 15))
+      assert.ok(p.els.get('vista')!.innerHTML.includes('FreshTheta'))
+      firstReq.resolve(olderQ)
+      await p.modPromise
+      assert.ok(p.els.get('vista')!.innerHTML.includes('FreshTheta'))
+      assert.ok(!p.els.get('vista')!.innerHTML.includes('OlderEta'), 'older response must never overwrite newer regia.cambiato data')
+    } finally {
+      p.smonta()
+    }
+  }
 })

@@ -21,14 +21,9 @@ const blocco = (css: string, selettore: string): Record<string, string> => {
 const REGIA = leggi('../panel/regia.css')
 const COLORI_CSS = leggi('../panel/colors.css')
 const CLASSIC = blocco(REGIA, ':root')
-const CLASSIC_CHIARO = blocco(REGIA, 'html.light')
-/** Each template as the page sees it: the template's block, and for a variant the base block under it. */
 const TEMPLATE: Record<string, Record<string, string>> = {
-  'orca dark': blocco(COLORI_CSS, ':root[data-colori="orca"]'),
-  'orca light': { ...blocco(COLORI_CSS, ':root[data-colori="orca"]'), ...blocco(COLORI_CSS, ':root[data-colori="orca"].light') },
-  terminal: blocco(COLORI_CSS, ':root[data-colori="terminal"]'),
-  'contrast light': blocco(COLORI_CSS, ':root[data-colori="contrast"]'),
-  'contrast dark': { ...blocco(COLORI_CSS, ':root[data-colori="contrast"]'), ...blocco(COLORI_CSS, ':root[data-colori="contrast"].dark') }
+  'orca light': blocco(COLORI_CSS, ':root[data-colori="orca"]'),
+  'contrast light': blocco(COLORI_CSS, ':root[data-colori="contrast"]')
 }
 
 // A colour as written in colors.css: hex, `transparent`, `var(--x, fallback)` (an --orca-* variable is read
@@ -100,7 +95,7 @@ const PIENI = ['menta', 'menta2', 'ambra', 'blu', 'rosso', 'verde', 'p0']
 const STATI = ['ambra', 'blu', 'rosso', 'verde', 'p0', 'p1']
 
 test('every colour template sets every token Classic sets, so nothing of Classic shows through', () => {
-  const nomi = [...new Set([...Object.keys(CLASSIC), ...Object.keys(CLASSIC_CHIARO)])].filter((n) => n !== 'mono')
+  const nomi = Object.keys(CLASSIC).filter((n) => n !== 'mono')
   for (const [nome, t] of Object.entries(TEMPLATE)) {
     for (const n of nomi) assert.ok(t[n] !== undefined, `${nome} does not set --${n}`)
     for (const n of ['ombra', 'scansione', 'tinta', 'sem1', 'sem2', 'sem3']) assert.ok(t[n] !== undefined, `${nome} does not set --${n}`)
@@ -130,12 +125,10 @@ test('colour templates: text is at least 4.5:1 on every surface, fills under --i
     }
   }
   // High contrast: the text tokens at 7:1 on the page.
-  for (const nome of ['contrast light', 'contrast dark']) {
-    const t = TEMPLATE[nome]
-    for (const x of ['testo', 'testo2', 'tenue', 'spento', 'menta', 'menta2']) {
-      const r = contrasto(colore(t[x], t), colore(t.bg, t))
-      assert.ok(r >= 7, `${nome}: --${x} is ${r.toFixed(2)}:1`)
-    }
+  const t = TEMPLATE['contrast light']
+  for (const x of ['testo', 'testo2', 'tenue', 'spento', 'menta', 'menta2']) {
+    const r = contrasto(colore(t[x], t), colore(t.bg, t))
+    assert.ok(r >= 7, `contrast light: --${x} is ${r.toFixed(2)}:1`)
   }
 })
 
@@ -155,7 +148,8 @@ test('the colors section of [ prefs ] lists every template, Classic first and pi
   assert.equal(sezione.match(/ checked/g)?.length, 1, sezione)
   assert.ok(sezione.includes('value="classic" checked data-pref="colori"'), sezione)
   assert.ok(sezione.includes(`<legend class="pref-t">${T.colori.head}</legend>`), sezione)
-  assert.ok(C.sezioneColori('terminal', T.colori).includes('value="terminal" checked'))
+  assert.ok(!sezione.includes('value="terminal"'))
+  assert.ok(C.sezioneColori('terminal', T.colori).includes('value="classic" checked'))
   assert.ok(C.sezioneColori('<x>', T.colori).includes('value="classic" checked'))
   const strani = C.sezioneColori('classic', { ...T.colori, head: '<b>"', hint: '"><script>', brevi: { classic: '<i>' } })
   assert.ok(!strani.includes('<b>') && !strani.includes('<script>') && !strani.includes('<i>'), strani)
@@ -226,6 +220,24 @@ function finto({ dichiarata = false, salvato, impostato, rotto = false }: { dich
 const radice = () => ({ dataset: {} as Record<string, string> })
 const attesa = () => new Promise((r) => setTimeout(r, 5))
 
+test('colours: a dark Orca host cannot switch the panel or a saved Terminal preference back to dark', async () => {
+  const C = await import('../panel/colors.js')
+  const html = { ...radice(), className: 'dark' }
+  const { api, scritti } = finto({ salvato: 'terminal' })
+  const prefs = C.avviaColori(api, { radice: html })
+  await prefs.pronto
+  assert.equal(prefs.attuale(), 'classic')
+  assert.equal(html.dataset.colori, 'classic')
+  assert.deepEqual(scritti, ['storage colori=classic'])
+  assert.equal((await prefs.scegli('terminal')).ok, false)
+  const css = REGIA + COLORI_CSS
+  assert.doesNotMatch(css, /\.dark\b|prefers-color-scheme|color-scheme:\s*dark|var\(--orca-(?!font-)/)
+  assert.equal(css.match(/color-scheme:\s*light/g)?.length, C.COLORI.length)
+  for (const palette of [CLASSIC, ...Object.values(TEMPLATE)]) {
+    assert.ok(luce(colore(palette.bg, palette)) > 0.8)
+  }
+})
+
 test('colours: nothing chosen is Classic; a choice is put on <html> at once and kept in the plugin storage', async () => {
   const C = await import('../panel/colors.js')
   const { api, scritti } = finto()
@@ -252,8 +264,8 @@ test('colours: with the setting declared, the setting is read and written, and a
   await colori.pronto
   assert.equal(html.dataset.colori, 'orca', 'the setting wins over what the storage holds')
   assert.deepEqual(visti, ['orca'], 'the first read is told too: it can come after the first drawing')
-  await colori.scegli('terminal')
-  assert.deepEqual(scritti, ['settings colors=terminal'])
+  await colori.scegli('classic')
+  assert.deepEqual(scritti, ['settings colors=classic'])
   daFuori('settings', 'colors', 'contrast')
   await attesa()
   assert.equal(html.dataset.colori, 'contrast')
@@ -267,17 +279,17 @@ test('colours: with the setting declared, the setting is read and written, and a
 
 test('colours: a choice that cannot be saved goes back to the one before, and an odd value is never applied', async () => {
   const C = await import('../panel/colors.js')
-  const { api } = finto({ salvato: 'terminal', rotto: true })
+  const { api } = finto({ salvato: 'contrast', rotto: true })
   const html = radice()
   const colori = C.avviaColori(api, { radice: html })
   await colori.pronto
-  assert.equal(html.dataset.colori, 'terminal')
+  assert.equal(html.dataset.colori, 'contrast')
   const r = await colori.scegli('orca')
   assert.equal(r.ok, false)
   assert.equal(r.errore, 'disk full')
-  assert.equal(html.dataset.colori, 'terminal')
+  assert.equal(html.dataset.colori, 'contrast')
   assert.equal((await colori.scegli('pink')).ok, false)
-  assert.equal(html.dataset.colori, 'terminal')
+  assert.equal(html.dataset.colori, 'contrast')
   // A value in storage that is not a template: Classic.
   const { api: altro } = finto({ salvato: 'pink' })
   const h2 = radice()

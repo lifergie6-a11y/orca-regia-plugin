@@ -2,7 +2,7 @@
 
 A control room for your [Orca](https://github.com/stablyai/orca) bots, in a panel of the right sidebar. It answers four questions without opening a chat: what is waiting on you, what is in the queue, who is working on what, and how work flows between bots, workers and pull requests.
 
-It only shows, with one exception you turn on yourself: if you pick a bot, or "the bot that asked", in the Queue's **Send choices to** menu, a click on an option of a question sends your choice to that bot (with "the bot that asked", the one whose item it is), once. With nobody picked (the default) it sends nothing, ever. It never writes to an agent or a terminal, never answers an item by itself, and never presses a permission for you. Any other click takes Orca to a chat, a terminal or a workspace.
+Regia never chooses an answer or changes an item itself. In **[ prefs ] → Send choices to**, you can direct answers to a bot. By default, answering copies the choice and opens chat instead. The two explicit follow-up buttons on waiting items always message the item's owner; the reminder button is local only. Queue sends have a three-second undo window.
 
 ![The Overview: you at the top, the bot that holds the queue, the other bots, the agents they started and the pull requests](assets/overview-dark.webp)
 
@@ -13,7 +13,7 @@ The pictures on this page are mock-ups: the panel itself, on invented bots and p
 | View | What it shows |
 |---|---|
 | **Overview** | A diagram of who hands work to whom: you, the bots, the agents each bot started, the pull requests. Dashes flow toward whoever receives the work; amber means something waits on you. A bot that has something waiting on you and is working meanwhile says both ("working · 1 waiting on you"): its card stays amber, with a blue edge. Below it, one card per bot: what it is doing now, its open items, the agents it started, its next automation, the last thing it said. |
-| **Queue** | "Decide now": up to five items that wait on your answer, each question with its options as buttons (the recommended one marked). Then every open item in lanes, by priority and deadline. See "Choices" below for what a button does. |
+| **Queue** | Decisions and direct workspaces awaiting your reply, then items worth checking and today’s agenda. Expand the summary to see running work and other waits. |
 | **Flows** | The same diagram, and the recent messages between bots, coordinators and workers: subject and first line. |
 | **Office** | A map seen from above: one room per project, one avatar per bot and agent. A bot is one avatar however many chats it has, showing its most active one; the workers it started are agents of their own. Who is working sits at a desk, who waits on you has a question mark, who does both types with a question mark, the others rest on the couch. A click on an avatar opens its card, with the button for its chat or terminal. The list of before is one click away ("list"). |
 | **Hierarchy** | The teams your bots form, proposed from what the panel already reads and correctable by hand, and a builder for who reports to whom: levels you can drag, a level for each bot, and who may write to whom. “Apply to bots” sends each bot its rule, after a preview and your confirmation. Below, what is outside the rules right now. See "Teams and hierarchy". |
@@ -25,7 +25,7 @@ The header stays silent while everything arrives: a line appears only when a sou
 
 If you run third-party code in an audit sandbox that writes status files (see "The audit sandbox" below), the panel shows it: "2 in sandbox" and "3 blocked" in the scoreboard, a lock on whoever is running something, a fenced **Sandbox** room in the Office that they walk into while the run goes, a red flash at every blocked attempt, and on a click the run itself, live, then its log. Without such a sandbox none of this appears.
 
-The panel updates by itself every few seconds, follows Orca's light or dark theme, and stops its animations when your system asks to reduce motion. Its colours come in four templates, picked in the **[ prefs ]** box of the top bar (see "Colors" below).
+The panel updates by itself every few seconds, stays light even when Orca is dark, and starts with animations off. Reopening shows the last good snapshot while current data loads. Its colours come in three templates, picked in the **[ prefs ]** box of the top bar (see "Colors" below).
 
 | | |
 |---|---|
@@ -61,12 +61,11 @@ Agents, bots, their workers and the Queue's items carry a small label with what 
 
 The **colors** section of the **[ prefs ]** box, in the top bar, picks the panel's colour template. The change shows at once, without reloading the panel.
 
-- **Classic** (the default): the dark terminal look of the pictures above, on light paper when Orca is light.
-- **Orca**: the colours of Orca around the panel. It reads the theme variables Orca passes to its panels, so it follows Orca's light or dark theme and any change to it, live; the status colours are Orca's own.
-- **Terminal**: green phosphor on a dark screen, whatever Orca's theme.
-- **High contrast**: black on white, or white on black when Orca is dark; text at 7:1 or more, for bright light.
+- **Classic** (the default): light paper and green accents. Old Terminal preferences reset to Classic.
+- **Orca**: light, neutral colours independent of the app's theme.
+- **High contrast**: black on white, with text at 7:1 or more.
 
-Text keeps a contrast of at least 4.5:1 (WCAG AA) in Orca, Terminal and High contrast, and in Terminal and High contrast the red, amber, green and blue of the states stay apart with the common colour blindnesses too. The pick is kept in the plugin's own storage, like the other preferences in that box; it is not a setting, so it adds nothing to what you approved.
+The pick is kept in the plugin's own storage, like the other preferences in that box; it is not a setting, so it adds nothing to what you approved.
 
 ## What it is allowed to do
 
@@ -80,7 +79,7 @@ It asks Orca for six capabilities:
 | `agent:read` | hearing when an agent's status changes. The CLI is read on the plugin's own timer, so an event does not start a read of its own |
 | `workspace:write` | the click: show a workspace, focus a terminal, show the right sidebar. Nothing else is written |
 | `notifications:show` | the desktop notification; a setting turns it off |
-| `storage:own` | remembering which waits you were already told about, which lanes you collapsed, which bot receives your choices, which paired servers you read, the colour template and how platform and model show, which choices were already sent, the teams you corrected by hand and which bots were seen writing to each other, the hierarchy, and which bot was already sent which rule |
+| `storage:own` | keeping the latest snapshot (also cached in panel local storage when available), which waits you were already told about, delivery receipts and local reminders, which bot receives your choices, which paired servers you read, the colour template and how platform and model show, which choices were already sent, the teams you corrected by hand and which bots were seen writing to each other, the hierarchy, and which bot was already sent which rule |
 | `settings:own` | reading the settings below |
 
 ### What it reads
@@ -96,9 +95,11 @@ Messages between agents are read whole by the worker and cut to subject and firs
 
 ### What it sends, and only when you ask
 
-One command writes, and only when you picked a bot, or "the bot that asked", in the Queue's **Send choices to** menu and you click an option of a question: `orca orchestration send --from regia --to bot:<id> [--item <number>] --type status --subject "Regia · choice · item <number>" --body-file -`. It sends a status message to that bot (in the item's chat when the item is that bot's and that chat is not a group of bots', in its Home chat otherwise) with the item, the question, the option you clicked with its exact label, and the time. The text comes only from the item as Orca has it, read again a moment before; the message body goes on standard input, never on the command line. No capability covers this: it is the CLI the plugin already runs. For an item of a bot on a paired server the same command carries `--environment <server>` and runs there. See "Choices".
+The Queue sends a choice only if you pick a bot or "the bot that asked" in the **[ prefs ]** **Send choices to** menu and you click an option of a question: `orca orchestration send --from regia --to bot:<id> [--item <number>] --type status --subject "Regia · choice · item <number>" --body-file -`. It sends a status message to that bot (in the item's chat when the item is that bot's and that chat is not a group of bots', in its Home chat otherwise) with the item, the question, the option you clicked with its exact label, and the time. The text comes only from the item as Orca has it, read again a moment before; the message body goes on standard input, never on the command line. No capability covers this: it is the CLI the plugin already runs. For an item of a bot on a paired server the same command carries `--environment <server>` and runs there. See "Choices".
 
-A second command writes, and only when you click **Apply to bots…** in the Hierarchy view, read the preview and confirm it: `orca orchestration send --from regia --to bot:<id> --type status --subject "Regia · hierarchy rules" --body-file -`, once for each bot that has a level. It sends that bot a status message in its Home chat with its rule: its team and level, who it reports to, who it must not write to directly, who reports to it. The body goes on standard input; the names in it are cut to one line each. A bot that already got the same rule is not sent it again (the plugin keeps a fingerprint of the last rule sent to each bot in its storage). It is a message, not a setting: Regia changes no file of any bot. See "Teams and hierarchy".
+The two waiting-item follow-ups use the same CLI with `--item <number> --type handoff` to wake the owner, independent of the choice preference. **It’s my turn** requests a clear Needs you question. **Ask the bot to follow up today** requests progress and a draft for approval before contacting others. Neither action changes the card directly.
+
+Another command writes only when you click **Apply to bots…** in the Hierarchy view, read the preview and confirm it: `orca orchestration send --from regia --to bot:<id> --type status --subject "Regia · hierarchy rules" --body-file -`, once for each bot that has a level. It sends that bot a status message in its Home chat with its rule: its team and level, who it reports to, who it must not write to directly, who reports to it. The body goes on standard input; the names in it are cut to one line each. A bot that already got the same rule is not sent it again (the plugin keeps a fingerprint of the last rule sent to each bot in its storage). It is a message, not a setting: Regia changes no file of any bot. See "Teams and hierarchy".
 
 ### What it never does
 
@@ -113,12 +114,13 @@ Everything works with nothing set. Settings → Plugins → Regia:
 
 | Setting | Default | What it does |
 |---|---|---|
-| **Bot that holds the queue** | empty | If one bot orchestrates the others, write its name or id: the Queue becomes that bot's items, in lanes by project. Empty: the Queue shows the open items of every bot, in one lane per bot. |
+| **Bot that holds the queue** | empty | Limit the queue to one bot by name or id. Empty: show items from all bots. |
 | **Read priority and project from item titles** | on | See "Titles" below. Off: titles are shown as they are. |
-| **Project order** | empty | Project names separated by commas, in the order you want their lanes. Others follow alphabetically. |
-| **Animations** | follow the system | "Off" stops them always. |
+| **Project order** | empty | Project names separated by commas, in the order you want them in the filter. Others follow alphabetically. |
+| **Animations** | off | Choose "Follow the system" to allow motion when the panel is visible and your system allows it. |
 | **Notify when something new is waiting on you** | on | |
-| **Slow refresh, in seconds** | 20 | While the panel is open, the queue, agent states and messages are re-read 4 seconds after the previous read ends; everything else in turns, and this is about how long a full turn takes (10 to 300; longer when a read takes long). With no panel open the CLI is read once a minute, so the status bar and notifications can lag by up to a minute; opening the panel reads again at once. |
+| **Slow refresh, in seconds** | 60 | While visible, re-read the queue, agent states and messages 4 seconds after the previous read ends. Other sources rotate over this interval (10 to 300 seconds). |
+| **Background refresh, in seconds** | 0 | By default, hiding the last panel stops polling. The status bar and notifications then wait until the panel reopens. Choose 1 to 3600 seconds to keep polling in the background. |
 | **Bots not there yet** | empty | Names shown dashed in the diagram until a bot with that name exists. |
 | **State file (optional)** | empty | See "The optional state file" below. Empty: off. |
 | **Orca CLI executable** | empty | Only if the CLI is somewhere unusual. Empty: the CLI of the Orca app on this machine, then the PATH (`orca`; on Linux `orca-ide`, because a plain `orca` there is the GNOME screen reader and the plugin never runs it). |
@@ -127,10 +129,10 @@ Everything works with nothing set. Settings → Plugins → Regia:
 
 In the Queue every option of a question is a button, one per line, with the recommended one marked. An item with several questions gets one group of buttons per question.
 
-The bot that receives your choices is picked in the Queue, in the **Send choices to** menu under "Decide now": nobody (the default), the bot that asked, or one of your bots. The pick is kept in the plugin's own storage; picking a bot sends nothing.
+The bot that receives your choices is picked in **[ prefs ] → Send choices to**: nobody (the default), the bot that asked, or one of your bots. The pick is kept in the plugin's own storage; picking a bot sends nothing.
 
 - **Nobody picked (the default).** Nothing is sent. A click marks your choice on the card, copies the answer to the clipboard when the panel is allowed to ("Item 12: One more review round"), and opens the chat of the bot that asked, where you paste or write it.
-- **A bot picked.** A click sends your choice to that bot as a status message, once: the item, the question, the option with its exact label, the time. The plugin first reads the item again; if the question changed or the item no longer waits on you, nothing is sent and the card says so. While it goes out and afterwards the buttons of that question are off; the card shows "Sending…", then "✓ Sent to <bot> at 10:42", or "Not sent: <why>" and you can try again. A choice is remembered (in the plugin's storage) until the item stops waiting on you or asks something else, so a double click, a second panel or a restart never sends it twice. The card stays until the bot updates the item.
+- **A bot picked.** The plugin worker waits three seconds, then rechecks the question before sending a status message. Closing or hiding the panel does not stop the timer. After all questions are answered the row disappears. If the worker itself is interrupted, Regia flags unconfirmed delivery rather than retrying automatically. Check the chat before trying again.
 - **The bot that asked.** The same, but each choice goes to the bot whose item it is: a choice on Atlas's item to Atlas, one on Sage's item to Sage. Use it when several bots ask you things and each keeps its own items. With paired servers read, an item of a server goes to its bot on that server.
 - **Where the message lands.** A choice on the receiving bot's own item goes to the item's chat. When that chat belongs to a group of bots, which takes mail only from its members, it goes to the bot's Home chat instead, with the item's number in the subject and the body. A choice on another bot's item goes to the receiving bot's Home chat, with the owner named.
 - **Create bot cards.** When an item that waits on you mentions a Create bot card and has no options of its own, the Queue shows a note on it: Orca draws that card only in the bot's chat, so the note's button opens that bot in Orca, like the item's own link. The chat's title is a hint, not a promise: the card is in the chat the bot posted it from. The proposed bot's name is shown only when the text gives it with `--name` or in bold right after "proposed"; the note is found by its English words.
@@ -154,9 +156,15 @@ A weaker signal brings a lone bot into a team but never merges two teams. The bo
 
 **Apply to bots.** Defining the hierarchy sends nothing. The button shows the message each bot would get; "Send" then sends them, one per bot, once. Change the hierarchy and only the bots whose rule changed are sent a new one, after a new preview. The command is in "What it sends, and only when you ask". A bot on a paired server gets its rule only while that server is turned on in **Paired servers**.
 
+### Queue grouping
+
+The headline counts unanswered items and direct workspaces waiting for a reply, once per workspace. Related items remain independently actionable. Today’s agenda, running tasks, and other waits don't count toward the headline. Esc closes the expanded row or summary. The Queue hides the agent scoreboard and footer, not notices about stale data or failed reads.
+
+The optional review is a JSON block in the description of the item **等待卡片检查结果（给 Regia 队列页读）** owned by **章鱼**. This item is excluded from counts. The time beside the flagged items is the report’s `reviewedAt`, shown in the viewer’s local time zone. The worker uses the existing item list, matching host, number and exact millisecond `updatedAt`. If the report is missing, malformed or stale, ordinary waits stay under **Waiting on others** with their original note. Active dispatches and explicitly auto-running work appear under **Running**. **Still waiting** suppresses a check for 72 hours in this installation; the item remains visible in the summary. The original text is read on demand from the worker's existing list, without a new CLI call.
+
 ### Titles
 
-If you (or the bot that keeps your queue) write item titles like this, the Queue sorts them by priority and deadline and groups them by project:
+If you (or the bot that keeps your queue) write item titles like this, the Queue reads the priority, deadline and project:
 
 ```text
 🔴 Website · Approve the pricing page · ⏰ 24/12 17:00
@@ -305,6 +313,7 @@ orca plugin test . --json
 |---|---|
 | `orca-plugin.json` | the manifest: panel, command, status bar item, events, settings, capabilities |
 | `src/worker.ts` | the worker: reading rounds that never overlap, the status bar, notifications, the click |
+| `src/queue.ts` | worker-owned undo timers and local delivery receipts |
 | `src/fonti.ts` | the sources outside the plugin API: the CLI's fixed command list, the bot folders, the optional state file, the audit sandbox |
 | `src/norma.ts` | pure functions: from raw data to the picture the panel draws |
 | `src/opzioni.ts` | the settings and their neutral defaults |
@@ -316,7 +325,7 @@ orca plugin test . --json
 | `panel/marchi/` | the CLI marks the panel ships, and the list of which provider has one |
 | `panel/regia.js`, `index.html`, `regia.css` | the page: asks for the picture, redraws what changed, runs the clicks |
 
-No build step: Orca loads the TypeScript as it is written. Code comments and identifiers are in Italian; everything a user sees is in English.
+No build step: Orca loads the TypeScript as it is written. Code comments and identifiers are in Italian; the panel supports English and Simplified Chinese.
 
 ## License
 

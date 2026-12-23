@@ -1,27 +1,6 @@
-/* Stile del pannello: un design system scuro, da terminale.
-   Token, bordi, barre, cartellini e animazioni vengono da lì. Il design system è scuro: il pannello
-   resta in questi colori anche col tema chiaro di Orca, quindi qui non si leggono le variabili --orca-*.
-   Questo è il template di colore «Classic»; gli altri (Orca, Terminal, High contrast) ridefiniscono gli
-   stessi token in colors.css. I pochi colori che i template cambiano e Classic no (ombre, semaforo, righe
-   delle foto, tinta delle foto, segno di Grok) sono `var(--x, <valore di Classic>)`: senza template, sono quelli di prima. */
+/* Classic always uses the light palette, independently of the host theme. */
 :root {
-  --bg: #050c0a; --pan: #08130f; --pan2: #0b1a15; --riga: #1b4638; --riga2: #12312a;
-  --menta: #7fe7c4; --menta2: #4fb596; --tenue: #6c9889; --spento: #3d6a5c; --testo: #d3ece2;
-  --ambra: #f0a460; --blu: #74c7f7; --rosso: #f2706a; --verde: #6fe3b4;
-  --fondo: #06100d; --carta: #07120fe6; --inchiostro: #04100c; --testo2: #a8cabd;
-  /* Le priorità della coda (rosso, arancio, giallo): passate al validatore di tavolozze sul fondo scuro. */
-  --p0: #ec4f5c; --p1: #f79a3c; --p2: #eeea72;
-  /* I caratteri a passo fisso non hanno gli ideogrammi: per il cinese (e per i nomi di bot scritti così) seguono
-     i caratteri di sistema di macOS, Windows e Linux, prima del ripiego generico. Ogni template che ridefinisce --mono (colors.css) li ripete. */
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", "Source Han Sans SC", monospace;
-  /* Le superfici: il fondo dei nodi e dei cartellini, la testata, il passaggio del mouse, la riga in fondo. */
-  --sup: #07120f; --velo: #07120fd0; --fumetto: #07120ff7; --testata: #0c1613; --sopra: #0e241d; --riga-piede: #0b1d18;
-  --trama: #1a3a30; --guasto-f: #2a0d0b55; --avviso-f: #2a1a0a55; --lume: #fff; --alone1: #12392d66; --alone2: #3b2a1244;
-  color-scheme: dark;
-}
-/* Il tema chiaro di Orca: Orca mette `light` o `dark` su <html>. Gli stessi token, su carta chiara; i colori
-   di stato sono più scuri, per restare leggibili (contrasto di almeno 4.5:1 sul fondo). */
-html.light {
   --bg: #f3f6f4; --pan: #ffffff; --pan2: #e9f0ed; --riga: #b4cdc3; --riga2: #d5e3dd;
   --menta: #0b6e53; --menta2: #2a7f67; --tenue: #56766b; --spento: #7d9a8f; --testo: #10231c;
   --ambra: #a85400; --blu: #125f9e; --rosso: #b8302a; --verde: #17754d;
@@ -434,30 +413,66 @@ i.pezzo > i { position: absolute; top: 0; bottom: 0; }
 .suono { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .consigliata { font-size: 10px; color: var(--inchiostro); background: var(--ambra); padding: 0 5px; font-weight: 700; white-space: nowrap; margin-left: auto; flex: none; align-self: center; }
 
-.vcoda { display: grid; gap: 26px; min-width: 0; }
-.vcoda section { min-width: 0; }
-.vc-decidi:focus { outline: none; }
-/* Decide now: un elenco solo, in un riquadro, con una riga tra una decisione e l'altra. La testa di ogni
-   decisione è un tasto che apre la chat; sotto, le domande coi tasti delle opzioni; in fondo il link. */
-.decidi { border: 1px solid var(--riga); background: var(--carta); }
-.dec { display: grid; min-width: 0; }
-.dec + .dec { border-top: 1px solid var(--riga2); }
-.dec-tasto { width: 100%; display: grid; gap: 6px; padding: 12px 12px 6px; min-width: 0; }
-.dec-domande { padding: 0 12px; min-width: 0; }
-.dec-tasto:hover { background: var(--pan2); }
-.dec-tasto:active { background: var(--riga2); }
-.dec-tasto:focus-visible { outline-offset: -2px; }
-.dec-testa { display: flex; align-items: center; gap: 9px; min-width: 0; }
+/* Queue only: leave the shared tabs, Overview and footer untouched. */
+.vcoda {
+  --sub: color-mix(in srgb, var(--testo) 74%, var(--bg));
+  --line: color-mix(in srgb, var(--testo) 14%, var(--bg));
+  --soft: color-mix(in srgb, var(--testo) 5%, var(--bg));
+  --orange: #bb5108;
+  color: var(--testo);
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, system-ui, "PingFang SC", sans-serif;
+  padding: 5px 8px 22px;
+  overflow-wrap: anywhere;
+}
+.vcoda:focus { outline: none; }
+.vcoda button { min-height: 28px; font-family: inherit; text-align: start; }
+.vcoda button:focus-visible { outline: 2px solid var(--testo); outline-offset: 2px; border-radius: 6px; }
+.vcoda h2, .vcoda h3 { font-family: inherit; color: inherit; text-transform: none; letter-spacing: normal; }
+.vcoda h2 { font-size: 24px; font-weight: 650; letter-spacing: -.01em; margin: 0 0 14px; }
+.vcoda h3 { font-size: 14px; font-weight: 600; margin: 32px 0 2px; }
+.vcoda .q-reviewed { display: inline-block; margin-inline-start: 10px; color: var(--sub); font-size: 12px; font-weight: 400; }
+.q-row + .q-row, .q-mine:not(:empty) + .q-direct > .q-row:first-child { border-top: 1px solid var(--line); }
+.q-row.open { margin-inline: -10px; padding: 0 10px 12px; background: var(--soft); border-radius: 10px; border-color: transparent; }
+.q-row.open + .q-row { border-color: transparent; }
+.q-head { display: grid; grid-template-columns: 8px minmax(0, 1fr) 14px; width: 100%; gap: 12px; padding: 15px 0; }
+.q-head:hover strong, .q-rest:hover span:first-child, .q-original:hover { text-decoration: underline; text-underline-offset: 3px; }
+.q-head strong { font-weight: 500; }
+.q-mine strong, .q-direct strong { font-size: 15px; font-weight: 600; }
+.q-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--orange); margin-top: 7px; }
+.q-dot.hollow { background: none; border: 1.5px solid var(--orange); }
+.q-note { display: block; margin-top: 3px; color: var(--sub); font-size: 13px; }
+.q-note .non-agg { margin-left: 6px; color: inherit; }
+.q-arrow { width: 7px; height: 7px; margin: 7px 0 0 2px; border: solid var(--sub); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
+[aria-expanded=true] > .q-arrow { transform: rotate(45deg); margin-top: 5px; }
+.q-more { padding-left: 20px; }
+.q-group .q-more { padding-left: 0; }
+.q-group h3 { margin-top: 16px; font-size: 13px; }
+.q-group .q-head { grid-template-columns: minmax(0, 1fr) 14px; padding: 11px 0; }
+.q-more .collega, .q-original { display: block; color: var(--sub); font-size: 13px; padding: 8px 0 2px; white-space: normal; overflow-wrap: anywhere; }
+.q-source { white-space: pre-wrap; font-size: 13px; margin: 10px 0; }
+.q-sent, .q-rest { display: flex; justify-content: space-between; align-items: center; gap: 10px; color: var(--sub); }
+.q-sent { padding: 16px 0; }
+.q-sent button { flex: none; color: var(--testo); font-weight: 600; }
+.q-agenda { margin-top: 30px; }
+.q-today { display: flex; gap: 12px; padding: 5px 0; }
+.q-today time { color: var(--sub); white-space: nowrap; }
+.q-rest { width: 100%; font-size: 13px; margin-top: 26px; padding: 7px 0; }
+.q-rest .q-arrow { flex: none; margin: 0 3px 0 0; }
+.vcoda .scelta, .q-option {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 42px; padding: 9px 12px; font-size: 14px;
+  background: var(--pan); border: 1px solid color-mix(in srgb, var(--testo) 24%, var(--bg)); border-radius: 8px;
+}
+.vcoda .scelta:hover, .q-option:hover { border-color: var(--testo); }
+.q-option + .q-option { margin-top: 8px; }
+.vcoda .lettera { display: none; }
+.vcoda .scelta:disabled { opacity: 1; color: var(--sub); }
+.vcoda .q-note .su-cosa { color: inherit; white-space: normal; }
+.vcoda .consigliata { color: var(--sub); font-size: 12px; background: none; padding: 0; font-weight: 400; }
+.vcoda .scelte { gap: 8px; }
+.vcoda .chiede, .vcoda .spiega, .vcoda .nota-multi, .vcoda .dopo-scelta { color: var(--sub); font-size: 13px; }
+.vcoda .crea-bot { border: none; background: none; padding: 0; }
+.vcoda .cb-badge, .vcoda .cb-apri { color: var(--testo); border-color: var(--line); }
 .prog { color: var(--tenue); font-size: 10.5px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; }
-.dec-testa .prog { flex: 1; }
-.dec-cosa { font-size: 13.5px; line-height: 1.35; font-weight: 700; color: var(--testo); overflow-wrap: anywhere; }
-.chiede, .contesto { font-size: 11.5px; color: var(--testo2); overflow-wrap: anywhere; }
-.dec .chiede, .dec .contesto { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
-.chiede.muto { color: var(--tenue); }
-.dec .chiede:not(.muto) { color: var(--testo); }
-/* Le opzioni di una domanda sono tasti veri, uno per riga: lettera, etichetta (con la sua nota sotto) e,
-   per la consigliata, bordo e lettera ambra col cartellino «recommended». Più domande: un gruppo ciascuna.
-   Il tasto premuto resta segnato in menta, con sotto cosa è successo. */
 .quesiti { display: grid; gap: 12px; min-width: 0; justify-self: stretch; }
 .quesito { display: grid; gap: 6px; min-width: 0; }
 .quesito .chiede .num { color: var(--tenue); }
@@ -494,64 +509,17 @@ i.pezzo > i { position: absolute; top: 0; bottom: 0; }
 .cb-testo { font-size: 11.5px; color: var(--testo2); margin: 0; overflow-wrap: anywhere; }
 .cb-apri { justify-self: start; padding: 5px 10px; border: 1px solid var(--ambra); background: var(--carta); color: var(--testo); font-size: 11.5px; font-weight: 600; cursor: pointer; }
 .cb-apri:hover { border-color: var(--menta); color: var(--menta); }
-/* Il menu «Send choices to» sotto «Decide now»: come il filtro dei progetti; acceso (menta) quando c'è un bot. */
-.invio-scelte { margin-top: 10px; font-size: 11px; min-width: 0; }
 .invio-scelte .scegli { max-width: 100%; }
+.invio-scelte select { min-height: 28px; }
 .server-abbinati p { margin-top: 4px; }
-.dec-piede { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 11px; padding: 8px 12px 10px; }
-.dec-piede .va { margin-left: auto; color: var(--menta2); }
-.dec-piede .va:hover { color: var(--menta); }
-.sola-lettura { margin-top: 8px; font-size: 11px; }
-
-/* I tre contatori: numeri grandi, senza cornici in più. Si premono, e filtrano le corsie. */
-.conti { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 22px; }
-.conto-coda { display: grid; gap: 3px; padding: 9px 10px 8px; border: 1px solid var(--riga); background: var(--carta); min-width: 0; }
-.conto-coda b { font-size: 26px; line-height: 1; font-weight: 700; color: var(--c); }
-.conto-coda span { font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--tenue); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.conto-coda.zero b { color: var(--spento); }
-.conto-coda:hover { border-color: var(--menta2); }
-.conto-coda[aria-pressed="true"] { border-color: var(--c); background: color-mix(in srgb, var(--c) 12%, transparent); }
-.conto-coda[aria-pressed="true"] span { color: var(--testo); }
 .c-p0 { --c: var(--p0); }
 
-.filtri-coda { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; font-size: 11.5px; }
-.filtri-coda button, .scegli select { border: 1px solid var(--riga); padding: 2px 8px; color: var(--tenue); background: none; white-space: nowrap; line-height: 1.45; }
-.filtri-coda button b { color: var(--testo); font-weight: 600; margin-left: 2px; }
-.filtri-coda button:hover, .scegli select:hover { color: var(--testo); border-color: var(--menta2); }
-.filtri-coda button[aria-pressed="true"], .scegli select.scelto { border-color: var(--menta); color: var(--menta); }
+.scegli select { border: 1px solid var(--riga); padding: 2px 8px; color: var(--tenue); background: none; white-space: nowrap; line-height: 1.45; }
+.scegli select:hover { color: var(--testo); border-color: var(--menta2); }
+.scegli select.scelto { border-color: var(--menta); color: var(--menta); }
 .scegli { position: relative; display: inline-flex; min-width: 0; }
 .scegli select { appearance: none; -webkit-appearance: none; border-radius: 0; font: inherit; padding-right: 22px; max-width: 100%; cursor: pointer; text-overflow: ellipsis; }
 .scegli::after { content: "▾"; position: absolute; right: 7px; top: 50%; transform: translateY(-50%); color: var(--tenue); pointer-events: none; }
-
-/* Le corsie: una per progetto. L'intestazione si preme e richiude la corsia; a destra, quanti item aperti. */
-.corsia { border-top: 1px solid var(--riga2); }
-.corsia:first-child { border-top: 0; }
-.corsia-testa { width: 100%; display: flex; align-items: center; gap: 9px; padding: 11px 2px 9px; min-width: 0; }
-.corsia-testa .apre { color: var(--tenue); width: 1ch; flex: none; }
-.corsia-testa .nome { color: var(--menta); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
-.corsia-testa .urgenti { display: inline-flex; gap: 9px; flex: none; font-size: 11px; color: var(--tenue); }
-.corsia-testa .u { display: inline-flex; align-items: center; gap: 6px; }
-.corsia-testa .quanti { margin-left: auto; color: var(--testo); font-weight: 600; flex: none; }
-.corsia-testa:hover .nome { color: var(--testo); }
-.corsia-testa:hover .apre { color: var(--menta); }
-.corsia.chiusa .nome { color: var(--menta2); }
-.voci { padding-bottom: 8px; }
-.voce + .voce { border-top: 1px dashed var(--riga2); }
-.voce-testa { width: 100%; display: grid; grid-template-columns: 9px minmax(0, 1fr); gap: 3px 10px; padding: 7px 4px 7px 5px; min-width: 0; }
-.voce-testa .pal { margin-top: 5px; }
-.voce-testa:hover, .voce.aperta { background: var(--pan2); }
-.voce-testa:active { background: var(--riga2); }
-.voce-testa:focus-visible { outline-offset: -2px; }
-.voce .cosa { color: var(--testo); overflow-wrap: anywhere; }
-.voce.grigia .cosa { color: var(--tenue); }
-.voce .sotto { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; font-size: 11px; color: var(--tenue); min-width: 0; }
-.voce .st { color: var(--testo2); }
-.voce .st.c-lavoro { color: var(--blu); } .voce .st.c-previsto, .voce .st.c-fermo { color: var(--tenue); }
-.voce .scad { margin-left: auto; }
-.dettaglio { padding: 2px 8px 11px 24px; display: grid; gap: 5px; font-size: 11.5px; justify-items: start; }
-.legenda-p { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--riga2); font-size: 11px; }
-.legenda-p span { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
-.legenda-p .pal.p0 { margin-left: 3px; }
 
 /* Stati vuoti: detti con calma, senza allarmi. */
 .quieto { border: 1px dashed var(--riga); padding: 22px 14px; text-align: center; display: grid; gap: 4px; justify-items: center; }
@@ -845,37 +813,6 @@ main { padding-top: 18px; }
 /* La coda in breve dentro la scheda del bot che tiene la coda: il titolo neutro, i numeri restano di stato. */
 .coda-testa .t { color: var(--testo); }
 
-/* --- Queue --- */
-/* Le decisioni: carte staccate invece di una colonna di righe; in testa il titolo, il resto è nota. */
-.decidi { display: grid; gap: 10px; border: 0; background: none; }
-.dec, .dec + .dec { border: 1px solid var(--riga2); background: var(--carta); }
-.dec.p0 { border-left: 3px solid var(--p0); } .dec.p1 { border-left: 3px solid var(--p1); }
-.dec-tasto { padding: 14px 14px 8px; gap: 7px; }
-.dec-domande { padding: 0 14px; }
-.dec-piede { padding: 10px 14px 12px; }
-.dec-cosa { font-size: 15px; order: -1; }
-.dec-testa { order: 0; }
-.dec-testa .prog { font-size: 10.5px; color: var(--tenue); }
-.dec-testa .pal { display: none; }
-/* «answer in <bot>'s chat ›»: su una carta coi tasti compare al passaggio o col fuoco dentro la carta; su
-   una carta senza opzioni è l'unica strada, e resta sempre. */
-.dec.con-tasti .dec-piede .va { visibility: hidden; }
-.dec.con-tasti:hover .dec-piede .va, .dec.con-tasti:focus-within .dec-piede .va { visibility: visible; }
-.dec-piede .muto { color: var(--tenue); }
-.sola-lettura { margin-top: 12px; color: var(--tenue); }
-/* I tre contatori: il numero è il titolo, l'etichetta la nota. */
-.conti { margin-bottom: 4px; }
-.conto-coda { padding: 12px 12px 10px; }
-.conto-coda b { font-size: 30px; }
-/* Le corsie: il nome del progetto neutro; sulle righe lo stato si scrive solo quando non è «waiting on you». */
-.corsia-testa { padding: 16px 2px 10px; }
-.corsia-testa .nome { color: var(--testo); }
-.voce + .voce { border-top-color: transparent; }
-.voce-testa { padding: 6px 4px 6px 5px; }
-.voce .sotto { color: var(--tenue); }
-.voce .st.c-aspetta { display: none; }
-.legenda-p { margin-top: 26px; }
-
 /* --- Le spiegazioni: chiuse, a un clic --- */
 details.nota { margin-top: 26px; max-width: 75ch; }
 details.nota summary { color: var(--tenue); font-size: 11px; cursor: pointer; width: fit-content; list-style: none; }
@@ -908,7 +845,7 @@ details.nota p { margin-top: 6px; font-size: 11.5px; color: var(--testo2); }
 .zona .mono { color: var(--testo); }
 
 /* --- Testo che era «spento»: ora è una nota leggibile --- */
-.fredda, .manca, .breve-numeri b, .conto-coda.zero b { color: var(--tenue); }
+.fredda, .manca, .breve-numeri b { color: var(--tenue); }
 
 /* --- La sandbox degli audit (0.7.6) ---
    Chi sta eseguendo codice di terzi porta un lucchetto, nell'Office entra nella stanza recintata, e nel
@@ -979,10 +916,8 @@ b.blk { color: var(--rosso); font-weight: 700; display: inline-block; }
 /* la scheda di una prova: sotto ogni vista, attaccata al fondo come quella di un agente */
 .prova:empty { display: none; }
 .prova { position: sticky; bottom: 34px; z-index: 5; width: 100%; max-width: 1240px; margin: 0 auto; padding: 0 12px 4px; }
-.scheda-prova { background: var(--fumetto); padding: 0; box-shadow: 0 -10px 26px var(--ombra, #000a); }
-html.light .scheda-prova { box-shadow: 0 -8px 22px var(--ombra, #10231c22); }
-.scheda-prova.acceso { box-shadow: 0 0 0 1px var(--menta) inset, 0 -10px 26px var(--ombra, #000a); }
-html.light .scheda-prova.acceso { box-shadow: 0 0 0 1px var(--menta) inset, 0 -8px 22px var(--ombra, #10231c22); }
+.scheda-prova { background: var(--fumetto); padding: 0; box-shadow: 0 -8px 22px var(--ombra, #10231c22); }
+.scheda-prova.acceso { box-shadow: 0 0 0 1px var(--menta) inset, 0 -8px 22px var(--ombra, #10231c22); }
 .prova-corpo { display: grid; gap: 8px; padding: 14px 12px 10px; max-height: min(64vh, 560px); overflow: auto; }
 .scheda-prova .chiudi { position: absolute; top: 6px; right: 8px; color: var(--tenue); padding: 2px 5px; }
 .scheda-prova .chiudi:hover { color: var(--testo); }
@@ -1023,7 +958,6 @@ html.light .scheda-prova.acceso { box-shadow: 0 0 0 1px var(--menta) inset, 0 -8
 @container app (max-width: 350px) {
   .viste button:not(.amb) .conta { display: none; }
   .viste { letter-spacing: 0.02em; gap: 3px; font-size: 11px; }
-  .conto-coda b { font-size: 22px; } .conto-coda { padding: 8px 8px 7px; }
   .pfp { --lato: 48px; } .bot-testa .pfp { --lato: 52px; }
   .stat .lungo { display: none; }
   main { padding-left: 10px; padding-right: 10px; }
@@ -1040,10 +974,7 @@ html.light .scheda-prova.acceso { box-shadow: 0 0 0 1px var(--menta) inset, 0 -8
   .bot-sx { display: block; min-width: 0; }
   .bot.con-coda .coda { margin-top: 0; padding-top: 0; border-top: 0; }
 }
-@container app (min-width: 760px) {
-  /* Nel pannello largo: le decisioni a sinistra, tutta la coda a destra. */
-  .vcoda { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 30px; align-items: start; }
-}
+
 @container app (min-width: 980px) {
   main { padding: 18px 22px; }
   .bots { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -1059,7 +990,7 @@ html.light .scheda-prova.acceso { box-shadow: 0 0 0 1px var(--menta) inset, 0 -8
   .carta:hover { transform: none; }
 }
 /* Lo stesso quando le animazioni sono spente nelle impostazioni del plugin: regia.js mette `fermo` sulla pagina. */
-html.fermo * { animation: none !important; transition: none !important; }
+html.fermo *, html.fermo *::before, html.fermo *::after { animation: none !important; transition: none !important; }
 html.fermo .luce { display: none; } html.fermo .mosso { --pieno: var(--c); } html.fermo .strato i.capo { display: block; }
 html.fermo .carta:hover { transform: none; }
 html.fermo .impulso-v, html.fermo .lume, html.fermo .gira::before { display: none; } html.fermo .impulso .scia { opacity: 0.7; }
