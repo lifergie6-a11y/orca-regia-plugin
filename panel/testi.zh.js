@@ -68,6 +68,7 @@ export const ZH = {
   stato: {
     working: '工作中',
     waitingOnYou: '等你处理',
+    sessionPaused: '停着',
     forYou: '待你',
     both: (lavora, aspetta) => `${lavora} · ${aspetta}`,
     subAgentsBusy: '子智能体忙碌',
@@ -122,7 +123,7 @@ export const ZH = {
     clearFilter: '（点击清除筛选）',
     ofWorking: (n, di) => `${di}中 ${n} 个正在工作`,
     working: '工作中',
-    waiting: '等待中',
+    waiting: '件等你',
     errors: '出错',
     areWaiting: (x) => `${x}在等你`,
     inError: (x) => `${x}出错`,
@@ -135,8 +136,8 @@ export const ZH = {
     moreInOffice: (n) => `办公室里还有 ${n} 个`
   },
   piede: {
-    toDecide: (n) => `待定 ${n}`,
-    today: (n) => `今天 ${n}`,
+    toDecide: (n) => `${n} 件等你`,
+    today: (n) => `今天 ${n} 件`,
     nothing: '没有待决定的事',
     goTo: (laCoda) => `前往${laCoda}`,
     working: (n) => `工作中 ${n}`
@@ -204,7 +205,7 @@ export const ZH = {
     noPr: '没有 PR',
     prChecks: (n, controlli) => `PR #${n}，检查：${controlli}`,
     workerPrLine: (nome, n) => `${nome} → PR #${n}`,
-    noRoom: '这里放不下：它们都在办公室里',
+    noRoom: '已收起，可在办公室里查看',
     noWorkerAgent: '没有 Worker 里有智能体',
     workersToPr: 'Worker → Pull Request',
     noWorkerPr: '上面的 Worker 都没有 PR',
@@ -218,14 +219,14 @@ export const ZH = {
     queue: '队列',
     watches: '留意',
     itsWorkers: '它的 Worker',
-    nForYou: (n) => `${n} 项待你`,
-    nInTerminals: (n) => `终端里 ${n} 个`,
+    nForYou: (n) => `${n} 件等你`,
+    nInTerminals: (n) => `${n} 个会话停着`,
     msgBadge: (n) => `${n}${n > 9 ? '' : ' '}条`,
     msgToday: (n) => `今天 ${n} 条消息`,
     allBots: '所有 Bot',
     orchestrator: '编排者',
     notBotYet: '还不是 Bot',
-    noOneWaiting: '没有人在等',
+    noOneWaiting: '没有其他停着的会话',
     ofWorking: (a, b) => `${b} 个中 ${a} 个工作中`,
     noneWorking: '没有在工作的',
     noneWorkingIdle: (x) => `没有在工作的，${x}`,
@@ -434,6 +435,8 @@ export const ZH = {
   },
 
   panoramica: {
+    stopped: (ago) => `停在 ${ago}`,
+    details: '看每只 Bot 的详情',
     between: (lead) => `在你、${lead}Bot 和 Worker 之间`
   },
 

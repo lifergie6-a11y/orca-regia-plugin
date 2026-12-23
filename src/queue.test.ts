@@ -1,7 +1,7 @@
 import { assert, test } from 'orca/testing'
-import { componi, componiCoda, normaCli, scelteVive } from './norma'
+import { componi, componiCoda, normaCli, scelteVive, voceBarra } from './norma'
 import { NEUTRE } from './opzioni'
-import { coda, queueGroups, schede, spaziAttivi } from '../panel/viste.js'
+import { coda, diagramma, flusso, fonti, panoramica, piede, queueGroups, schede, spaziAttivi, tabellone } from '../panel/viste.js'
 import { impostaLingua } from '../panel/testi.js'
 
 const now = new Date(2026, 11, 22, 11).getTime()
@@ -19,7 +19,116 @@ test('Queue: a meeting alone stays on the agenda without a headline count or an 
   const html = coda(q, now)
   assert.ok(html.includes('14:00') && html.includes('<h2>Nothing needs you</h2>'))
   assert.equal(queueGroups(q, now).count, 0)
+  assert.equal(voceBarra(q).tone, 'neutral')
+  assert.match(voceBarra(q).text, /1 today/)
+  assert.match(tabellone(q), /to-queue c-quieto/)
+  assert.match(piede(q), /0 for you · 1 today/)
   assert.deepEqual(schede(q).find(([id]) => id === 'coda'), ['coda', 'Queue', null, ''])
+})
+
+test('Overview: one headline, including direct workspaces once; other sessions stay in Office', () => {
+  const spaces = [{ repo: 'Demo', path: '/demo/studio', agents: [{ state: 'waiting', address: 't1' }, { state: 'waiting', address: 't2' }] }]
+  const q = snapshot(Array.from({ length: 7 }, (_, i) => item(i + 1, 'needs_you', 'Pick ' + i)), [], [], spaces)
+  impostaLingua('zh-CN')
+  try {
+    const check = (n: number) => {
+      assert.equal(queueGroups(q, now).count, n)
+      assert.ok(coda(q, now).includes('<h2>' + n + ' 件等你</h2>'))
+      assert.ok(tabellone(q).includes('data-vai="coda" data-k="tab:queue"><b class="num" data-conta="queue">' + n + '</b> <span>件等你</span>'))
+      assert.ok(piede(q).includes(n + ' 件等你 · 今天 0 件'))
+      assert.ok(voceBarra(q).text.includes(n + ' to decide'))
+      const graph = diagramma(q, now)
+      assert.ok(graph.includes('>' + n + ' 件等你</text>') && graph.includes('>' + n + ' 件等你 ›</text>'))
+      assert.equal(flusso(q, now).ufficio.aspettano, 0)
+      assert.doesNotMatch(graph, /个会话停着/)
+    }
+    check(8)
+    const v = q.coda.voci[0]
+    q.receipts = { [JSON.stringify(['', v.uid])]: { state: 'undo', until: now + 3000, version: v.domanda?.evento } } as any
+    check(7)
+    const other = q.progetti.flatMap(p => p.agenti).find(a => a.bot)!
+    other.stato = 'aspetta te'
+    assert.equal(flusso(q, now).ufficio.aspettano, 1)
+    assert.match(diagramma(q, now), /class="arco-testo muto [^>]+>1 个会话停着<\/text>/)
+  } finally { impostaLingua('en') }
+})
+
+test('Overview: a paused worker stays visible but only a counted session is amber', () => {
+  const agent = { state: 'waiting', address: 'session', stateStartedAt: now - 180000 }
+  const space = { repo: 'Demo', bot: 'Alice', displayName: 'Build', path: '/demo/build' }
+  const q = snapshot([], [], [], [{ ...space, agents: [{ ...agent, taskTitle: 'Build' }] }])
+  const direct = snapshot([], [], [], [{ ...space, agents: [agent] }])
+  assert.equal(queueGroups(q, now).count, 0)
+  assert.equal(flusso(q, now).ufficio.aspettano, 1)
+  assert.match(diagramma(q, now), />paused 3 min<\/text>/)
+  impostaLingua('zh-CN')
+  try {
+    const [graph, details] = panoramica(q, now, { botDetails: true }).split('id="bot-details"')
+    assert.match(graph, />1 个会话停着<\/text>/)
+    assert.match(graph, /class="nodo c-paused [^"]*"[^>]*Build/)
+    assert.match(graph, />停着 3 分钟<\/text>/)
+    assert.match(graph, /class="flusso paused"/)
+    assert.match(graph, /class="figli-n c-paused"/)
+    assert.match(graph, /class="figlio c-paused/)
+    assert.match(details, /<li class="c-paused">.*Build.*停着 3 分钟/)
+    assert.doesNotMatch(graph + details, /等你处理 3 分钟|1 等你处理/)
+    assert.equal(queueGroups(direct, now).count, 1)
+    assert.equal(flusso(direct, now).ufficio.aspettano, 0)
+    const counted = panoramica(direct, now)
+    assert.match(counted, /class="nodo c-aspetta acceso [^"]*"[^>]*Build/)
+    assert.match(counted, />等你处理 3 分钟<\/text>/)
+    assert.match(counted, /class="figli-n c-aspetta"/)
+    assert.match(counted, /<li class="c-aspetta">.*Build.*等你处理/)
+    assert.doesNotMatch(counted, /个会话停着/)
+  } finally { impostaLingua('en') }
+})
+
+test('Overview: the same cutoff as the warning, immediate recovery, and isolated paired host failure', () => {
+  const q = snapshot([])
+  for (const age of [60499, 60500, 0]) {
+    const graph = panoramica(q, now + age)
+    assert.equal(graph.includes('overview stale'), fonti(q, now + age).includes('Not updating'))
+    assert.equal(graph.includes('id="stopped"'), age === 60500)
+  }
+  assert.match(panoramica({ ...q, fromCache: true }, now), /overview stale/)
+  const remote = q.bot.find(b => b.server?.via)!
+  remote.server!.vecchio = true
+  const html = panoramica(q, now)
+  assert.doesNotMatch(html, /overview stale/)
+  assert.equal(html.match(/<g class="stale">/g)?.length, 2) // Narrow and wide.
+  assert.match(html, /<article class="bot box [^"]*stale[^"]*" data-bot="Cara"/)
+  assert.doesNotMatch(html, /<article class="bot box [^"]*stale[^"]*" data-bot="Alice"/)
+})
+
+test('Overview: completed workers fold at one hour; active, waiting and failed workers always fit', () => {
+  const q = snapshot([])
+  const worker = (nome: string, stato: string, age = 3600000) => ({ nome, percorso: '/demo/' + nome, agenti: [{ stato, da: now - age, terminale: nome }] })
+  q.bot[0].worker = [worker('Old', 'finito'), worker('New', 'finito', 3599999), worker('Build', 'al lavoro'), worker('Error', 'errore'), worker('Ask', 'aspetta te'), worker('Test', 'al lavoro')] as any
+  const graph = diagramma(q, now)
+  const [narrow, wide] = graph.split('<svg class="largo"')
+  for (const part of [narrow, wide]) {
+    for (const name of ['Build', 'Error', 'Ask', 'Test']) assert.ok(part.includes('>' + name + '</text>'), name)
+    assert.doesNotMatch(part, />Old<\/text>/)
+  }
+  assert.match(narrow, />\+2<\/text>/)
+  assert.match(wide, />\+1<\/text>/)
+  assert.match(wide, />New<\/text>/)
+  assert.match(wide, /<g class="flusso finito">/)
+  assert.doesNotMatch(wide, /mosso finito/)
+
+  // A terminal can say done even though the dispatch failed.
+  q.bot[0].figli = [{ chiave: 't:Old', tipo: 'worker', nome: 'Old', stato: 'errore', da: now - 3600000 }] as any
+  assert.equal(flusso(q, now).bot[0].worker[0].stato, 'errore')
+  assert.equal(diagramma(q, now).match(/>Old<\/text>/g)?.length, 2)
+})
+
+test('Overview: details opt in and bot bios are plain, escaped text', () => {
+  const q = snapshot([])
+  q.bot[0].specialita = '**Demo** `sample_name` [Guide](https://example.org) <img> & "text"'
+  assert.match(panoramica(q, now), /id="bot-details" hidden/)
+  const html = panoramica(q, now, { botDetails: true })
+  assert.doesNotMatch(html, /id="bot-details" hidden/)
+  assert.match(html, /class="bot-cosa">Demo sample_name Guide &lt;img&gt; &amp; &quot;text&quot;<\/p>/)
 })
 
 test('Queue: action wins over automatic work, only an active dispatch or an explicit prefix counts', () => {

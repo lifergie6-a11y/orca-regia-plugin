@@ -215,7 +215,7 @@ h2 small.num { margin-left: auto; color: var(--testo); font-weight: 600; font-si
 .legenda button[aria-pressed="true"] { border-color: var(--c, var(--menta)); color: var(--testo); }
 .legenda.fili { margin: 10px 0 0; font-size: 11.5px; gap: 2px 14px; }
 .filo { width: 24px; border-top: 1.2px dashed var(--c); display: inline-block; flex: none; }
-.filo.medio { border-top-width: 1.6px; filter: drop-shadow(0 0 3px var(--c)); }
+.filo.medio { border-top: 1px solid var(--c); }
 .filo.spesso { border-top-width: 2.6px; filter: drop-shadow(0 0 4px var(--c)); }
 .filo.tratto { border-top-style: dotted; }
 
@@ -358,7 +358,13 @@ h2 small.num { margin-left: auto; color: var(--testo); font-weight: 600; font-si
 .strato .flusso::before, .strato .flusso::after { content: none; }
 .flusso { --c: var(--riga); }
 .flusso.vivo { --c: var(--blu); } .flusso.aspetta { --c: var(--ambra); }
-.flusso.finito { --c: var(--verde); } .flusso.errore { --c: var(--rosso); }
+.flusso.finito, .diagramma .figlio.c-finito, .diagramma .nodo.c-finito, .fili .c-finito { --c: #bfc5c8; }
+.flusso.finito .arco, .nodo.c-finito > rect:first-child { stroke-width: 1; }
+.flusso.finito .arco { stroke-dasharray: none; }
+.diagramma .nodo.paused .ruolo.st { fill: #585e62; font-weight: 400; }
+.overview .c-paused, .diagramma .c-paused, .flusso.paused { --c: #585e62; }
+.diagramma .nodo.c-paused .ruolo.st { fill: var(--c); }
+.flusso.errore { --c: var(--rosso); }
 .flusso, .arco-testo { pointer-events: none; }
 .arco-testo.sensibile { pointer-events: auto; }
 .arco { fill: none; stroke: var(--c); stroke-width: 1.2; stroke-dasharray: 7 5; }
@@ -772,7 +778,7 @@ h2 + .zona { border-top: 0; padding-top: 0; }
 /* La riga in fondo: la barra di stato della prova 2, col cursore che lampeggia */
 .piede { position: sticky; bottom: 0; z-index: 4; display: flex; gap: 10px; align-items: center; padding: 6px 12px 8px; font-size: 11.5px; background: var(--fondo); }
 .piede .scr { flex: 1; min-width: 0; background: var(--riga-piede); padding: 2px 8px; color: var(--menta); display: flex; align-items: center; gap: 0.6ch; white-space: nowrap; }
-.piede .scr span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.piede .scr span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .piede .scr i { flex: none; width: 7px; height: 13px; background: var(--menta); animation: lamp 1s linear infinite; }
 .piede .orol { color: var(--tenue); font-variant-numeric: tabular-nums; }
 @keyframes lamp { 0%, 49.99% { opacity: 1; } 50%, 100% { opacity: 0; } }
@@ -793,6 +799,31 @@ h2 small.num { color: var(--tenue); font-weight: 400; font-size: 11.5px; }
 main { padding-top: 18px; }
 
 /* --- Overview --- */
+.bot-details { display: block; width: 100%; margin: 16px 0 0; border-top: 1px solid var(--riga2); padding: 12px 0; font-weight: 600; color: var(--menta); }
+.bot-details::before { content: "▸"; margin-right: 8px; }
+.bot-details[aria-expanded=true]::before { content: "▾"; }
+.bot-details:hover { text-decoration: underline; }
+
+/* A snapshot is still readable. Never fade the text or desaturate the source warning. */
+.overview.stale, .overview .stale {
+  filter: grayscale(1);
+  --testo: #222; --testo2: #333; --tenue: #505050; --spento: #555;
+  --menta: #444; --menta2: #555; --ambra: #484848; --blu: #444; --rosso: #444; --verde: #444;
+  --p0: #444; --p1: #444; --p2: #444;
+  box-shadow: none;
+}
+.stale *, .stale *::before, .stale *::after {
+  animation: none !important; transition: none !important; box-shadow: none !important; text-shadow: none !important;
+}
+.stale .nodo rect, .stale .figlio .pip, .stale .pillola rect, .stale .scavalco rect, .stale .filo { filter: none !important; }
+.stale .legenda.fili, .stale .stat.vecchia .v, .stale .ctx-n.vecchio, .stale .bot.previsto { opacity: 1; }
+.stale .luce, .stale .lume, .stale .gira::before { display: none; }
+.stale .trattini { background-image: repeating-linear-gradient(90deg, var(--c) 0 calc(var(--on) * var(--u)), transparent calc(var(--on) * var(--u)) calc(var(--per) * var(--u))); }
+.stale .figlio.c-lavoro .stelo { stroke: var(--c) !important; }
+.stale .figlio.c-lavoro .pip { fill: var(--c) !important; }
+.stale .figlio-v { display: none; }
+.stale .nodo .ctx-n .pct { fill: var(--testo); }
+
 .legenda.fili { font-size: 10.5px; gap: 2px 12px; margin-top: 8px; opacity: 0.85; }
 .bots { gap: 30px 16px; }
 .bot { padding: 16px 14px 12px; }
@@ -950,9 +981,9 @@ b.blk { color: var(--rosso); font-weight: 700; display: inline-block; }
   .viste button:not(.amb) .conta { display: none; }
 }
 @container app (max-width: 400px) {
-  /* Nel pannello stretto il tabellone resta su una riga: «waiting» ed «errors» diventano il loro segno. */
-  .tab-altri .tab-n span { display: none; }
-  .tab-altri .c-aspetta b::before { content: "⚠\FE0E "; font-weight: 400; } .tab-altri .c-errore b::before { content: "✗ "; font-weight: 400; }
+  /* Il collegamento alla coda conserva la sua etichetta anche nel pannello stretto. */
+  .tab-altri .tab-n:not(.to-queue) span { display: none; }
+  .tab-altri .c-errore b::before { content: "✗ "; font-weight: 400; }
   .tab-n { padding: 1px 5px; }
 }
 @container app (max-width: 350px) {

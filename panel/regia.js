@@ -94,7 +94,7 @@ function salvaCacheLocale(q) {
 function applicaCache(cached) {
   if (dalWorker || !quadroValido(cached)) return false
   if (quadro && cached.quando <= quadro.quando) return false
-  quadro = cached
+  quadro = { ...cached, fromCache: true }
   lingue?.segui(quadro.linguaScelta)
   animazioni(quadro)
   disegna()
@@ -271,9 +271,9 @@ function disegnaQuadro(quadro, ora) {
       .join('<span class="p" aria-hidden="true">·</span>'),
     'schede'
   )
-  metti($('scr'), V.piede(quadro), 'piede')
+  metti($('scr'), V.piede(quadro, queue), 'piede')
   const q = { ...senzaGuaste(quadro), prefModelli }
-  metti($('tabellone'), V.tabellone(q, { vista, stato: scelte.stato, fornitore: scelte.fornitore, aperto: tab.sopra || tab.fisso, prova: scelte.prova }), 'tabellone')
+  metti($('tabellone'), V.tabellone(q, { vista, queue, stato: scelte.stato, fornitore: scelte.fornitore, aperto: tab.sopra || tab.fisso, prova: scelte.prova }), 'tabellone')
   for (const el of $('tabellone').querySelectorAll('[data-conta]')) {
     const prima = contiPrima.get(el.dataset.conta)
     contiPrima.set(el.dataset.conta, el.textContent)
@@ -409,7 +409,7 @@ async function carica(nome = 'regia.quadro') {
     const prima = dalWorker ? quadro : null
     dalWorker = true
     quadro = nuovo
-    salvaCacheLocale(quadro)
+    if (!nuovo.fromCache) salvaCacheLocale(quadro)
     // Una lingua scelta altrove (un altro pannello, la finestra fuori da Orca) arriva col quadro: si segue la più recente.
     lingue?.segui(quadro?.linguaScelta)
     animazioni(quadro)
@@ -448,7 +448,8 @@ function vai(dove) {
     cima.focus({ preventScroll: true })
     return true
   }
-  if (vista !== 'panoramica') {
+  if (vista !== 'panoramica' || !scelte.botDetails) {
+    scelte.botDetails = true
     vista = 'panoramica'
     disegna()
   }
@@ -720,6 +721,9 @@ document.addEventListener('click', async (evento) => {
     // Il cartellino di chi ha scavalcato: un clic tiene accesa la sua linea nell'albero, un altro la spegne.
     scelte.scavalco = scelte.scavalco === d.scavalco ? '' : d.scavalco
     disegna()
+  } else if ('botDetails' in d) {
+    scelte.botDetails = !scelte.botDetails
+    disegna()
   } else if ('tab' in d) {
     // Un numero del tabellone: il clic (o il tocco) apre e fissa l'elenco dei suoi agenti, un altro lo chiude.
     tab.fisso = tab.fisso === d.tab ? '' : d.tab
@@ -952,7 +956,15 @@ const orologio = () => {
   if (nascosto) return
   $('orol').textContent = new Date().toTimeString().slice(0, 8)
   // «aggiornato 3 s fa»: l'età dei dati scorre ogni secondo, anche tra un quadro e l'altro.
-  if (quadro) metti($('fonti'), V.fonti(quadro, Date.now()), 'fonti')
+  if (quadro) {
+    const ora = Date.now()
+    metti($('fonti'), V.fonti(quadro, ora), 'fonti')
+    if (vista === 'panoramica' && (quadro.fromCache || V.expired(quadro, ora))) {
+      const label = $('stopped')
+      if (!label) disegna()
+      else label.textContent = T.panoramica.stopped(V.fa(quadro.quando, ora))
+    }
+  }
   if (fermo) return
   const ora = Date.now()
   let scaduta = false

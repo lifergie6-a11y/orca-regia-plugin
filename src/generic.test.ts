@@ -2305,15 +2305,21 @@ const scelto = (b: { id: string; name: string }) => ({ 'scelte.bot': { id: b.id,
 
 test('Queue outbox: undo cancels, closing all panels keeps a single 3-second delivery', async () => {
   const f = finte()
-  const { worker } = await monta(f, {}, scelto(BOTS.atlas))
-  await worker.request('regia.aggiorna')
+  const { worker, host } = await monta(f, {}, scelto(BOTS.atlas))
+  const initial = await worker.request('regia.aggiorna')
+  const status = () => (host.callsOf('statusBar.update').at(-1) as { text: string }).text
+  const before = status()
+  assert.equal(before, voceBarra(initial).text)
   const action = { ...DODICI, kind: 'choice' as const, to: ATLAS, server: '' }
   const enqueue = () => worker.request('regia.queue', action)
   const timer = () => f.timer.filter(t => t.ms === 3000).at(-1)!
   assert.equal((await enqueue()).ok, true)
   const r: any = Object.values((await worker.request('regia.quadro')).receipts!)[0]
   assert.equal(r.state, 'undo')
+  assert.notEqual(status(), before)
+  assert.equal(status(), voceBarra(await worker.request('regia.quadro')).text)
   assert.equal((await worker.request('regia.queue', { undo: r.id })).ok, true)
+  assert.equal(status(), before)
   assert.ok(timer().annullato)
   timer().fn()
   assert.equal((await enqueue()).ok, true)
@@ -3030,6 +3036,7 @@ test('worker SWR cache: cold start hitting quadro.cache returns cached immediate
   // Cold start with valid cache: regia.quadro returns cached immediately with 0 CLI calls.
   const primo = await worker.request('regia.quadro')
   assert.equal(primo.quando, NOW - 120_000)
+  assert.equal(primo.fromCache, true)
   assert.deepEqual(primo.team, cached.team)
   assert.deepEqual(primo.gerarchia, cached.gerarchia)
   assert.deepEqual(primo.linguaScelta, cached.linguaScelta)
@@ -3247,12 +3254,14 @@ test('panel SWR cache: localStorage sync first frame, api.storage fallback, and 
       assert.ok(p.els.get('vista')!.innerHTML.includes('CachedAlpha'), 'first frame renders localStorage snapshot immediately')
       assert.ok(!p.els.get('vista')!.innerHTML.includes('reading the data'))
       assert.notEqual(p.els.get('scr')!.innerHTML, 'loading')
-      assert.ok(p.els.get('scr')!.innerHTML.includes('agent'))
+      assert.match(p.els.get('scr')!.innerHTML, /\d+ for you · \d+ today/)
+      assert.match(p.els.get('vista')!.innerHTML, /class="overview stale"/)
       assert.ok(p.els.get('fonti')!.innerHTML.includes('min ago'), 'header reflects cached quadro.quando timestamp')
 
       req.resolve(liveQ)
       await p.modPromise
       assert.ok(p.els.get('vista')!.innerHTML.includes('LiveBeta'))
+      assert.doesNotMatch(p.els.get('vista')!.innerHTML, /overview stale|id="stopped"/)
       assert.equal(JSON.parse(store.get('regia.quadro.cache')!).quando, liveQ.quando)
     } finally {
       p.smonta()
@@ -3261,7 +3270,7 @@ test('panel SWR cache: localStorage sync first frame, api.storage fallback, and 
 
   // 2. When localStorage throws (sandbox), api.storage.get('quadro.cache') renders first frame before regia.quadro returns.
   {
-    const cachedQ = quadroConBot(Date.now() - 90_000, 'StorageGamma')
+    const cachedQ = quadroConBot(Date.now() - 1_000, 'StorageGamma')
     const liveQ = quadroConBot(Date.now(), 'LiveDelta')
     const req = defer<unknown>()
     const p = await montaPannello({
@@ -3272,9 +3281,11 @@ test('panel SWR cache: localStorage sync first frame, api.storage fallback, and 
     try {
       await new Promise((r) => setTimeout(r, 15))
       assert.ok(p.els.get('vista')!.innerHTML.includes('StorageGamma'), 'api.storage fallback renders before worker responds')
+      assert.match(p.els.get('vista')!.innerHTML, /class="overview stale"/)
       req.resolve(liveQ)
       await p.modPromise
       assert.ok(p.els.get('vista')!.innerHTML.includes('LiveDelta'))
+      assert.doesNotMatch(p.els.get('vista')!.innerHTML, /overview stale/)
     } finally {
       p.smonta()
     }

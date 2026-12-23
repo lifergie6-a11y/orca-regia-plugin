@@ -359,6 +359,14 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     if (!viva) return nuovo
     salvaCache(nuovo)
 
+    await aggiornaBarra(nuovo)
+    await avvisa(nuovo, imp.avvisi)
+    await avvisaViolazioni(nuovo, imp.avvisi)
+    orca.panels.post('regia.cambiato', { quando: nuovo.quando })
+    return nuovo
+  }
+
+  async function aggiornaBarra(nuovo: Quadro) {
     // La barra di stato si tocca solo quando cambia; il pannello viene avvisato a ogni giro, così sa
     // sempre quanto sono freschi i dati.
     const voce = voceBarra(nuovo)
@@ -370,10 +378,6 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
         orca.log('barra di stato: ' + messaggio(e))
       }
     }
-    await avvisa(nuovo, imp.avvisi)
-    await avvisaViolazioni(nuovo, imp.avvisi)
-    orca.panels.post('regia.cambiato', { quando: nuovo.quando })
-    return nuovo
   }
 
   /** Salva in modo asincrono l'ultimo quadro buono, senza mai bloccare il giro né sovrascrivere con errori. */
@@ -808,7 +812,10 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
       await salvaInviate(inviate)
     } else daSalvare = { ...daSalvare, [chiave]: fatta }
     orca.log(`choice sent to ${destino.nome}: item ${voce.numero}, question ${qi + 1}, option ${oi + 1}`)
-    if (quadro) quadro.scelte = { ...(quadro.scelte ?? {}), [chiave]: fatta }
+    if (quadro) {
+      quadro.scelte = { ...(quadro.scelte ?? {}), [chiave]: fatta }
+      void aggiornaBarra(quadro)
+    }
     // Il bot aggiornerà l'item: la coda si rilegge presto, e la carta esce quando l'ha fatto.
     chiedi(true)
     return { stato: 'inviata', o: oi, quando }
@@ -1240,6 +1247,7 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     publish: (receipts) => {
       if (!quadro) return
       quadro.receipts = receipts
+      void aggiornaBarra(quadro)
       orca.panels.post('regia.cambiato', { quando: quadro.quando })
     },
     deliver: async (a) => {
@@ -1292,7 +1300,7 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     if (quadro !== null) return quadro
     if (cached) {
       if (!inCorso && !timer) chiedi(true)
-      return cached
+      return { ...cached, fromCache: true }
     }
     return await aggiorna()
   })

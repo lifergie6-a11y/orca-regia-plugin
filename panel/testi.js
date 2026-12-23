@@ -60,6 +60,7 @@ const TESTI = {
   stato: {
     working: 'working',
     waitingOnYou: 'waiting on you',
+    sessionPaused: 'paused',
     forYou: 'for you',
     // Two states at once: who has something waiting on you and is working meanwhile.
     both: (lavora, aspetta) => `${lavora} · ${aspetta}`,
@@ -120,7 +121,7 @@ const TESTI = {
     clearFilter: ' (click to clear the filter)',
     ofWorking: (n, di) => `${n} of ${di} working now`,
     working: 'working',
-    waiting: 'waiting',
+    waiting: 'for you',
     errors: 'errors',
     areWaiting: (x) => `${x} waiting on you`,
     inError: (x) => `${x} in error`,
@@ -133,7 +134,7 @@ const TESTI = {
     moreInOffice: (n) => `and ${n} more in the Office`
   },
   piede: {
-    toDecide: (n) => `${n} to decide`,
+    toDecide: (n) => `${n} for you`,
     today: (n) => `${n} today`,
     nothing: 'nothing to decide',
     goTo: (laCoda) => `Go to ${laCoda}`,
@@ -204,7 +205,7 @@ const TESTI = {
     noPr: 'no PR',
     prChecks: (n, controlli) => `PR #${n}, checks: ${controlli}`,
     workerPrLine: (nome, n) => `${nome} → PR #${n}`,
-    noRoom: 'no room here: they are all in the Office',
+    noRoom: 'grouped here, listed in the Office',
     noWorkerAgent: 'no worker has an agent inside',
     workersToPr: 'Workers → Pull requests',
     noWorkerPr: 'no worker above has a PR',
@@ -220,13 +221,13 @@ const TESTI = {
     watches: 'watches',
     itsWorkers: 'its workers',
     nForYou: (n) => `${n} for you`,
-    nInTerminals: (n) => `${n} in terminals`,
+    nInTerminals: (n) => `${n} paused`,
     msgBadge: (n) => `${n}${n > 9 ? '' : ' '}msg`,
     msgToday: (n) => `${n} msg today`,
     allBots: 'all bots',
     orchestrator: 'orchestrator',
     notBotYet: 'not a bot yet',
-    noOneWaiting: 'no one waiting',
+    noOneWaiting: 'no other pauses',
     ofWorking: (a, b) => `${a} of ${b} working`,
     noneWorking: 'none working',
     noneWorkingIdle: (x) => `none working, ${x}`,
@@ -450,6 +451,8 @@ const TESTI = {
 
   // Overview.
   panoramica: {
+    stopped: (ago) => `Stopped ${ago}`,
+    details: 'View details for each bot',
     between: (lead) => `between you, ${lead}the bots and the workers`
   },
 

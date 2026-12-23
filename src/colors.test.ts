@@ -103,7 +103,12 @@ test('every colour template sets every token Classic sets, so nothing of Classic
 })
 
 test('colour templates: text is at least 4.5:1 on every surface, fills under --inchiostro too, and status colours on their own tint', () => {
-  for (const [nome, t] of Object.entries(TEMPLATE)) {
+  const stale = blocco(REGIA, '.overview .stale')
+  const palettes = { ...TEMPLATE }
+  for (const [name, theme] of Object.entries({ classic: CLASSIC, ...TEMPLATE })) {
+    palettes[name + ' stale overview'] = { ...theme, ...stale }
+  }
+  for (const [nome, t] of Object.entries(palettes)) {
     const fondo = sopra(colore(t.fondo, t), [255, 255, 255, 1])
     const superficie = (s: string): Rgba => sopra(colore(t[s], t), fondo)
     for (const x of TESTI) {

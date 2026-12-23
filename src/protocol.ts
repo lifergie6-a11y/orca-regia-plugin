@@ -553,7 +553,7 @@ export type Quadro = {
 declare module 'orca' {
   interface PluginRequests {
     /** L'ultimo quadro; il primo giro parte se non ce n'è ancora uno. */
-    'regia.quadro': { output: Quadro }
+    'regia.quadro': { output: Quadro & { fromCache?: boolean } }
     'regia.original': { input: { item: string; server: string }; output: { text: string } }
     'regia.queue': { input: QueueAction | { undo: string }; output: { ok: boolean } }
     /** Rilegge adesso tutte le fonti (senza sovrapporsi a un giro in corso). */

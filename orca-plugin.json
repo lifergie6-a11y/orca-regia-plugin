@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "regia",
   "name": "Regia",
-  "version": "0.9.6-power.1",
+  "version": "0.9.6-power.2",
   "description": "A control room for your Orca bots: what waits on you, the queue, teams, who reports to whom and how work flows to pull requests. An optional state file adds context use. A click can send an answer to a selected bot or a follow-up to a waiting item’s owner. Hierarchy rules require confirmation. Paired servers start off.",
   "author": {
     "name": "cryptosecco"

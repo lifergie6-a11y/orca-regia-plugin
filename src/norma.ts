@@ -3,6 +3,7 @@
 //
 // Regola sui testi: nel quadro entrano solo titoli e prime righe, mai il testo intero di un
 // messaggio o di un prompt.
+import { queueGroups } from '../panel/queue.js'
 import { EDIZIONE } from './edizione'
 import { NOME, opzioniPredefinite, type Opzioni } from './opzioni'
 import type { Agente, AltraChat, Attesa, Bot, Coda, Domanda, Figlio, Fonti, Gerarchia, Livello, Messaggio, OffertaBot, Progetto, Prova, Quadro, RegolaPerBot, RegoleGerarchia, Scheda, Team, Violazione, VoceCoda } from './protocol'
@@ -1946,8 +1947,7 @@ export function componi(x: Ingressi): Quadro {
 const TESTI_FERMA = EDIZIONE.testi ?? { ferma: 'State file stopped', fermaBreve: 'state file stopped', nonAggiornati: 'sub-agents, context and overlaps are not updated', riavvia: 'Restart the program that writes it.' }
 
 /**
- * La voce nella barra di stato conta, nella coda e solo lì, le cose di «Decidi adesso» (al massimo
- * cinque) e quelle di oggi: «Regia · 3 to decide · 1 today». Una parte a zero non si scrive.
+ * Come il titolo della coda, inclusi gli spazi in attesa, e l'agenda di oggi: «Regia · 3 to decide · 1 today». Una parte a zero non si scrive.
  */
 export function voceBarra(q: Quadro, nome = NOME): VoceBarra {
   const v = voceDi(q, nome)
@@ -1956,7 +1956,8 @@ export function voceBarra(q: Quadro, nome = NOME): VoceBarra {
 }
 type VoceBarra = { text: string; tone: 'warning' | 'neutral' | 'danger'; tooltip: string }
 function voceDi(q: Quadro, nome: string): VoceBarra {
-  const n = q.coda.decidi.length, oggi = q.coda.oggi
+  const { count: n, actionable } = queueGroups(q, q.quando)
+  const oggi = q.coda.oggi
   const testo = [nome, n ? `${n} to decide` : '', oggi ? `${oggi} today` : ''].filter(Boolean).join(' · ')
   // Di chi è la coda, quando è di un bot solo.
   const di = q.coda.diTutti ? '' : corto(q.coda.bot, 24)
@@ -1982,17 +1983,17 @@ function voceDi(q: Quadro, nome: string): VoceBarra {
   if (n || oggi) {
     // Orca accetta un riquadro di 256 caratteri al massimo (oltre, rifiuta tutta la voce): righe corte,
     // e se ancora non ci sta si tolgono le ultime decisioni, che restano contate nella riga in fondo.
-    const prime = q.coda.decidi.map((uid) => q.coda.voci.find((v) => v.uid === uid)).filter((v): v is VoceCoda => Boolean(v))
+    const prime: VoceCoda[] = actionable.slice(0, 5)
     const riga = (v: VoceCoda): string => `${SEGNO_PRIORITA[v.priorita]} ${corto(`${v.progetto ? v.progetto + ' · ' : ''}${v.testo}`, 32)}`
     const testa = [n ? 'Decide now' : 'Nothing to decide', di].filter(Boolean).join(' · ')
     const componi = (mostrate: number): string => {
-      const altre = q.coda.aspettano - mostrate
-      const coda = [altre > 0 ? `+${altre} more in lanes` : '', oggi ? `${oggi} due today or overdue` : ''].filter(Boolean).join(' · ')
+      const altre = n - mostrate
+      const coda = [altre > 0 ? `+${altre} more in queue` : '', oggi ? `${oggi} due today or overdue` : ''].filter(Boolean).join(' · ')
       return [testa, ...prime.slice(0, mostrate).map(riga), coda].filter(Boolean).join('\n')
     }
     let mostrate = prime.length
     while (mostrate > 0 && componi(mostrate).length > MASSIMO_RIQUADRO) mostrate--
-    return { text: testo, tone: 'warning', tooltip: componi(mostrate).slice(0, MASSIMO_RIQUADRO) }
+    return { text: testo, tone: n ? 'warning' : 'neutral', tooltip: componi(mostrate).slice(0, MASSIMO_RIQUADRO) }
   }
   return { text: nome, tone: 'neutral', tooltip: `Nothing to decide in ${di ? `${di}'s queue` : 'the queue'}. ${q.conteggi.lavoro} of ${q.conteggi.agenti} agents working.` }
 }
